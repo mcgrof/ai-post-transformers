@@ -5188,6 +5188,7 @@ async function updateSubmissionStatus(request, env) {
       sub.claim_token = null;
       sub.lease_expires_at = null;
       sub.last_heartbeat_at = null;
+      sub.retry_after = null;
       delete sub.draft_stem;
     }
     if (claimed_by) sub.claimed_by = claimed_by;

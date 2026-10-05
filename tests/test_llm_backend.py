@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from llm_backend import (
+    LLMUsageLimitError,
     _call_claude_cli,
     _call_codex,
     _call_openai,
@@ -277,6 +278,50 @@ def test_call_claude_cli_ignores_project_permission_settings(
     cmd, _kwargs = calls[0]
     sources_index = cmd.index("--setting-sources")
     assert cmd[sources_index + 1] == "user"
+
+
+def test_call_claude_cli_surfaces_stdout_usage_limit(monkeypatch):
+    class _FakePopen:
+        pid = 1234
+        returncode = 1
+
+        def __init__(self, cmd, **kwargs):
+            pass
+
+        def communicate(self, input=None, timeout=None):
+            return (
+                "You've hit your weekly limit · resets Oct 4, 8am "
+                "(America/Los_Angeles)",
+                "",
+            )
+
+    monkeypatch.setattr("llm_backend.subprocess.Popen", _FakePopen)
+
+    with pytest.raises(LLMUsageLimitError) as exc:
+        _call_claude_cli("sonnet", "prompt", 100, use_tools=False)
+    assert "weekly limit" in str(exc.value)
+    assert "resets Oct 4, 8am" in str(exc.value)
+
+
+def test_llm_call_does_not_retry_subscription_limit(monkeypatch):
+    calls = {"n": 0}
+
+    def limited(*args, **kwargs):
+        calls["n"] += 1
+        raise LLMUsageLimitError(
+            "You've hit your weekly limit · resets Oct 4, 8am"
+        )
+
+    monkeypatch.setattr(llm_backend, "_dispatch_backend", limited)
+    monkeypatch.setattr(
+        llm_backend.time,
+        "sleep",
+        lambda *_: pytest.fail("usage limit must not use short retries"),
+    )
+
+    with pytest.raises(LLMUsageLimitError):
+        llm_backend.llm_call({"type": "claude-cli"}, "sonnet", "hi")
+    assert calls["n"] == 1
 
 
 def test_call_openai_none_content_gives_clear_error():

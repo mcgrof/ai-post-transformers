@@ -31,21 +31,94 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scripts.queue_store import submission_retry_ready
+
 GENERATION_LEASE_SECONDS = 1800
 HEARTBEAT_INTERVAL_SECONDS = 300
 GENERATION_CLAIMABLE_STATES = ("submitted", "pending")
 GENERATION_ACTIVE_STATES = ("generation_claimed", "generation_running")
+
+
+def _usage_limit_retry_after(output, now=None):
+    """Return a UTC retry timestamp for a Claude subscription limit."""
+    text = str(output or "")
+    lowered = text.lower()
+    if not (
+        "weekly limit" in lowered
+        or "usage limit" in lowered
+        or ("hit your" in lowered and "limit" in lowered)
+    ):
+        return None
+
+    now = now or datetime.now(timezone.utc)
+    match = re.search(
+        r"resets\s+([A-Za-z]{3})\s+(\d{1,2}),\s*"
+        r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return (now + timedelta(hours=6)).isoformat()
+
+    month_text, day_text, hour_text, minute_text, meridiem, zone = (
+        match.groups()
+    )
+    try:
+        tz = ZoneInfo(zone)
+        month = datetime.strptime(month_text.title(), "%b").month
+    except (ValueError, ZoneInfoNotFoundError):
+        return (now + timedelta(hours=6)).isoformat()
+
+    hour = int(hour_text) % 12
+    if meridiem.lower() == "pm":
+        hour += 12
+    local_now = now.astimezone(tz)
+    try:
+        candidate = datetime(
+            local_now.year,
+            month,
+            int(day_text),
+            hour,
+            int(minute_text or 0),
+            tzinfo=tz,
+        )
+    except ValueError:
+        return (now + timedelta(hours=6)).isoformat()
+    if candidate <= local_now:
+        next_year = candidate.replace(year=candidate.year + 1)
+        if next_year - local_now <= timedelta(days=8):
+            candidate = next_year
+        else:
+            return (now + timedelta(hours=1)).isoformat()
+    return candidate.astimezone(timezone.utc).isoformat()
+
+
+def _usage_limit_updates(output):
+    retry_after = _usage_limit_retry_after(output)
+    if retry_after is None:
+        return None
+    return {
+        "status": "submitted",
+        "error": str(output)[-3000:] if output else "LLM usage limit",
+        "retry_after": retry_after,
+        "claimed_by": None,
+        "claim_token": None,
+        "lease_expires_at": None,
+        "last_heartbeat_at": None,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -332,7 +405,8 @@ def _find_pending(bucket, client):
     pending = []
     for sub in _list_submissions(bucket, client):
         status = sub.get("status", "pending")
-        if status in GENERATION_CLAIMABLE_STATES:
+        if (status in GENERATION_CLAIMABLE_STATES
+                and submission_retry_ready(sub)):
             pending.append(sub)
     pending.sort(key=lambda s: s.get("timestamp", ""))
     return pending
@@ -348,6 +422,7 @@ def _claim_submission(bucket, client, sub, admin_id,
         "claim_token": token,
         "lease_expires_at": (now + timedelta(seconds=lease_seconds)).isoformat(),
         "last_heartbeat_at": now.isoformat(),
+        "retry_after": None,
     })
 
 
@@ -847,6 +922,14 @@ def _process_submission_store(sub, admin_id, *, store):
             )
         return True
     else:
+        deferred = _usage_limit_updates(result)
+        if deferred is not None:
+            store.update_submission(key, deferred)
+            print(
+                f"[gen-worker] Deferred {key} until "
+                f"{deferred['retry_after']} after LLM usage limit"
+            )
+            return False
         store.update_submission(key, {
             "status": "generation_failed",
             "error": result[-3000:] if result else "Unknown error",
@@ -925,6 +1008,14 @@ def process_submission(sub, admin_id, *, bucket=None, client=None,
         print(f"[gen-worker] Draft generated for {key}")
         return True
     else:
+        deferred = _usage_limit_updates(result)
+        if deferred is not None:
+            _update_submission(bucket, client, key, deferred)
+            print(
+                f"[gen-worker] Deferred {key} until "
+                f"{deferred['retry_after']} after LLM usage limit"
+            )
+            return False
         _update_submission(bucket, client, key, {
             "status": "generation_failed",
             "error": result[-3000:] if result else "Unknown error",

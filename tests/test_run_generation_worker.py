@@ -31,6 +31,7 @@ from scripts.run_generation_worker import (
     _release_stale_claims,
     _run_generation,
     _update_submission,
+    _usage_limit_retry_after,
     _verify_claim_token,
     process_submission,
     run_once,
@@ -266,8 +267,52 @@ class TestClaimSubmission:
         claimed = _claim_submission(BUCKET, client, sub, "admin-1")
 
         expires = datetime.fromisoformat(claimed["lease_expires_at"])
-        assert expires >= before + timedelta(seconds=GENERATION_LEASE_SECONDS - 5)
+        assert expires >= before + timedelta(
+            seconds=GENERATION_LEASE_SECONDS - 5
+        )
 
+
+class TestUsageLimitDeferral:
+    def test_parses_advertised_reset_time(self):
+        now = datetime(2026, 10, 2, 22, 0, tzinfo=timezone.utc)
+
+        retry_after = _usage_limit_retry_after(
+            "You've hit your weekly limit · resets Oct 4, 8am "
+            "(America/Los_Angeles)",
+            now=now,
+        )
+
+        assert retry_after == "2026-10-04T15:00:00+00:00"
+
+    def test_non_usage_failure_is_not_deferred(self):
+        assert _usage_limit_retry_after("PDF extraction failed") is None
+
+    def test_parses_reset_across_year_boundary(self):
+        now = datetime(2026, 12, 30, 22, 0, tzinfo=timezone.utc)
+
+        retry_after = _usage_limit_retry_after(
+            "You've hit your weekly limit · resets Jan 2, 8am "
+            "(America/Los_Angeles)",
+            now=now,
+        )
+
+        assert retry_after == "2027-01-02T16:00:00+00:00"
+
+    def test_find_pending_skips_future_retry(self):
+        client = FakeR2()
+        future = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+        _make_submission(client, key="submissions/deferred.json")
+        _update_submission(
+            BUCKET,
+            client,
+            "submissions/deferred.json",
+            {"retry_after": future},
+        )
+        _make_submission(client, key="submissions/ready.json")
+
+        pending = _find_pending(BUCKET, client)
+
+        assert [s["_key"] for s in pending] == ["submissions/ready.json"]
 
 # ---------------------------------------------------------------------------
 # Heartbeat
@@ -577,6 +622,59 @@ class TestProcessSubmission:
         assert ok is False
         final = _read_submission(BUCKET, client, "submissions/test-sub.json")
         assert final["status"] == "generation_failed"
+
+    def test_usage_limit_requeues_until_reset(self):
+        client = FakeR2()
+        _make_submission(client)
+        sub = _read_submission(BUCKET, client, "submissions/test-sub.json")
+
+        with patch(
+            "scripts.run_generation_worker._run_generation",
+            return_value=(
+                False,
+                "LLMUsageLimitError: You've hit your weekly limit · "
+                "resets Dec 31, 8am (America/Los_Angeles)",
+            ),
+        ):
+            ok = process_submission(
+                sub, "admin-1", bucket=BUCKET, client=client,
+            )
+
+        assert ok is False
+        final = _read_submission(BUCKET, client, "submissions/test-sub.json")
+        assert final["status"] == "submitted"
+        assert final["retry_after"] is not None
+        assert final["claim_token"] is None
+        assert "weekly limit" in final["error"]
+
+    def test_usage_limit_requeues_sqlite_submission(self, tmp_path):
+        from scripts.queue_store import SQLiteQueueStore
+
+        store = SQLiteQueueStore(tmp_path / "queue.db")
+        key = "submissions/test-sub.json"
+        store.save_submission(key, {
+            "status": "submitted",
+            "urls": ["https://arxiv.org/pdf/1234.56789"],
+            "timestamp": "2026-03-28T10:00:00+00:00",
+            "status_history": [],
+        })
+        sub = {"_key": key, "urls": ["https://arxiv.org/pdf/1234.56789"]}
+
+        with patch(
+            "scripts.run_generation_worker._run_generation",
+            return_value=(
+                False,
+                "LLMUsageLimitError: You've hit your weekly limit · "
+                "resets Dec 31, 8am (America/Los_Angeles)",
+            ),
+        ):
+            ok = process_submission(sub, "admin-1", store=store)
+
+        assert ok is False
+        final, _version = store.load_submission(key)
+        assert final["status"] == "submitted"
+        assert final["retry_after"] is not None
+        assert final["claim_token"] is None
 
     def test_skips_update_on_token_mismatch(self):
         """If another worker reclaimed the submission mid-generation,

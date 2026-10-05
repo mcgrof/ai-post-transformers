@@ -1835,6 +1835,7 @@ test('POST /api/submissions/status resets failed submission to submitted for ret
         claim_token: 'stale-token',
         lease_expires_at: '2026-03-27T10:35:00.000Z',
         last_heartbeat_at: '2026-03-27T10:05:00.000Z',
+        retry_after: '2026-03-28T10:00:00.000Z',
         draft_stem: 'drafts/partial',
         status_history: [
           { status: 'submitted', at: '2026-03-27T10:00:00.000Z' },
@@ -1867,6 +1868,7 @@ test('POST /api/submissions/status resets failed submission to submitted for ret
   assert.equal(stored.claim_token, null);
   assert.equal(stored.lease_expires_at, null);
   assert.equal(stored.last_heartbeat_at, null);
+  assert.equal(stored.retry_after, null);
   assert.equal(stored.draft_stem, undefined);
   assert.equal(stored.status_history.length, 3, 'retry adds new history entry');
   assert.equal(stored.status_history[2].status, 'submitted');

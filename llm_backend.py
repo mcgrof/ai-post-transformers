@@ -41,6 +41,19 @@ _TRANSIENT_PATTERNS = (
 )
 
 
+class LLMUsageLimitError(RuntimeError):
+    """Raised when a subscription limit requires a later retry."""
+
+
+def _is_usage_limit_error(exc):
+    msg = str(exc).lower()
+    return (
+        "weekly limit" in msg
+        or "usage limit" in msg
+        or ("hit your" in msg and "limit" in msg)
+    )
+
+
 def _is_transient_error(exc):
     msg = str(exc).lower()
     return any(p in msg for p in _TRANSIENT_PATTERNS)
@@ -173,6 +186,11 @@ def llm_call(backend, model, prompt, temperature=0.4,
         except Exception as exc:  # noqa: BLE001 - classify then re-raise
             last = attempt == len(backoffs)
             timeout_exhausted = _is_timeout_error(exc) and attempt >= 1
+            # A subscription window cannot recover during the short
+            # 8/20/45-second retry loop. Preserve the advertised reset
+            # time for the generation worker, which defers the submission.
+            if _is_usage_limit_error(exc):
+                raise
             if last or timeout_exhausted or not _is_transient_error(exc):
                 raise
             delay = backoffs[attempt]
@@ -394,9 +412,20 @@ def _call_claude_cli(model, prompt, max_tokens, use_tools=True):
             f"timeout={timeout}s): stdout={stdout[:200]}, "
             f"stderr={stderr_msg}")
     if proc.returncode != 0:
-        raise RuntimeError(
+        details = "; ".join(
+            part for part in (
+                f"stdout={stdout[:300]}" if stdout else "",
+                f"stderr={(stderr or '').strip()[:300]}" if stderr else "",
+            )
+            if part
+        ) or "no CLI output"
+        message = (
             f"Claude CLI error (rc={proc.returncode}, "
-            f"timeout={timeout}s): {stderr[:300]}")
+            f"timeout={timeout}s): {details[:500]}"
+        )
+        if _is_usage_limit_error(RuntimeError(message)):
+            raise LLMUsageLimitError(message)
+        raise RuntimeError(message)
     return stdout
 
 

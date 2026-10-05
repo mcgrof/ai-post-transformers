@@ -31,6 +31,24 @@ def _iso_now() -> str:
     return _utcnow().isoformat()
 
 
+def submission_retry_ready(submission: dict, now: datetime | None = None) -> bool:
+    """Return whether a deferred submission may be claimed now."""
+    value = submission.get("retry_after")
+    if not value:
+        return True
+    raw = str(value).strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        retry_after = datetime.fromisoformat(raw)
+    except ValueError:
+        return True
+    if retry_after.tzinfo is None:
+        retry_after = retry_after.replace(tzinfo=timezone.utc)
+    now = now or _utcnow()
+    return retry_after <= now
+
+
 # -----------------------------------------------------------------------
 # SQLite implementation
 # -----------------------------------------------------------------------
@@ -311,6 +329,7 @@ class SQLiteQueueStore:
             data["claim_token"] = token
             data["lease_expires_at"] = lease_expires
             data["last_heartbeat_at"] = now.isoformat()
+            data["retry_after"] = None
             data["updated_at"] = now.isoformat()
 
             history = data.get("status_history", [])
@@ -472,6 +491,8 @@ class SQLiteQueueStore:
         results = []
         for key, data_json in rows:
             data = json.loads(data_json)
+            if not submission_retry_ready(data, self._now_dt()):
+                continue
             data["_key"] = key
             results.append(data)
         return results
@@ -765,6 +786,7 @@ class InMemoryQueueStore:
         data["claim_token"] = token
         data["lease_expires_at"] = lease_expires
         data["last_heartbeat_at"] = now.isoformat()
+        data["retry_after"] = None
         data["updated_at"] = now.isoformat()
 
         history = data.get("status_history", [])
@@ -856,7 +878,8 @@ class InMemoryQueueStore:
         results = []
         for key in sorted(self._submissions.keys()):
             data, _ = self._submissions[key]
-            if data.get("status") in ("submitted", "pending"):
+            if (data.get("status") in ("submitted", "pending")
+                    and submission_retry_ready(data, self._now_dt())):
                 d = deepcopy(data)
                 d["_key"] = key
                 results.append(d)

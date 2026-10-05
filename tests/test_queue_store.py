@@ -308,6 +308,20 @@ class TestActiveAndPending:
         statuses = {s["status"] for s in pending}
         assert statuses == {"submitted", "pending"}
 
+    def test_find_pending_skips_future_retry(self, store):
+        future = (_utcnow() + timedelta(hours=1)).isoformat()
+        past = (_utcnow() - timedelta(hours=1)).isoformat()
+        deferred = _make_sub()
+        deferred["retry_after"] = future
+        ready = _make_sub()
+        ready["retry_after"] = past
+        store.save_submission("submissions/deferred.json", deferred)
+        store.save_submission("submissions/ready.json", ready)
+
+        pending = store.find_pending_submissions()
+
+        assert [s["_key"] for s in pending] == ["submissions/ready.json"]
+
 
 # -----------------------------------------------------------------------
 # Publish jobs
