@@ -96,7 +96,17 @@ Types of visuals to include (pick what fits the topic):
 
 Minimum: the page MUST contain at least 3 distinct SVG visualizations
 and at least 2 interactive elements (tabs, toggles, hover effects).
-Generate realistic mock data that illustrates the concepts discussed.
+Use reported numbers for results comparisons. Never invent benchmark
+measurements, confidence scores, ablation percentages, or fitted
+coefficients and present them as paper results. If exact data is absent,
+draw a conceptual schematic and label it "Illustrative" beside the
+visual, not only in the footer. Keep equations faithful to the source;
+do not replace the method with a different formula for visual effect.
+
+PUBLIC CONTENT ONLY:
+Use only the provided published episode, its source papers, public
+citations, and general public knowledge. Never use private drafts,
+unreleased episodes, private research, or internal project context.
 
 DESIGN SPEC:
 - Standalone HTML, ALL CSS/JS inline (only external: Google Fonts)
@@ -109,6 +119,11 @@ DESIGN SPEC:
 - Semi-transparent rgba backgrounds for overlays
 - Responsive SVG with viewBox scaling
 - Smooth CSS transitions on interactive elements
+- Fit both desktop and 320px mobile widths without horizontal overflow
+- Define every JavaScript helper before initialization and use its
+  exact name consistently. Check every tab, toggle, and slider updates
+  its visual without exceptions, missing elements, or invalid SVG
+  dimensions. Keep labels and legends inside the viewBox and separated.
 
 STRUCTURE:
 1. Header: episode title, paper metadata, arXiv badge link
