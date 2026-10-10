@@ -37,6 +37,7 @@ test-publish:
 		tests/test_publish_job_runner.py \
 		tests/test_run_publish_worker.py \
 		tests/test_publish_state_machine.py \
+		tests/test_publish_site.py \
 		tests/test_queue_store.py \
 		tests/test_queue_bridge.py \
 		tests/test_run_podcast_worker.py -v

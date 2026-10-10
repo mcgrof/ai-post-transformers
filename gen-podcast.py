@@ -464,26 +464,18 @@ def _run_gen_viz(config, args):
 
 
 def _publish_site(config):
-    """Upload static site files to R2: feed, index, queue, background."""
+    """Upload page dependencies before the listings and feed linking to them."""
     from r2_upload import get_r2_client, upload_file, upload_feed
     from rss import generate_feed
     import os
 
     feed_path = generate_feed(config)
-    feed_url = upload_feed(feed_path)
-    print(f"{_c('35', '[Site]')} Feed: {_c('2', feed_url)}",
-          file=sys.stderr)
 
     r2 = get_r2_client()
     feed_dir = os.path.dirname(feed_path)
     project_root = os.path.dirname(os.path.abspath(__file__))
 
     static_files = [
-        ("index.html", "index.html", "text/html"),
-        ("sister-podcasts.html",      "sister-podcasts.html",      "text/html"),
-        ("sponsor.html",              "sponsor.html",              "text/html"),
-        ("queue.html",                "queue.html",                "text/html"),
-        ("queue.xml",                 "queue.xml",                 "application/xml"),
         ("images/podcast-bg.png",     "images/podcast-bg.png",     "image/png"),
         ("images/queue-bg.png",       "images/queue-bg.png",       "image/png"),
         ("images/spotify.png",        "images/spotify.png",        "image/png"),
@@ -521,14 +513,15 @@ def _publish_site(config):
         print(f"{_c('35', '[Site]')} {_c('1', rel)}: "
               f"{_c('2', url)}", file=sys.stderr)
 
-    # Upload archive pages (YYYY/MM/index.html)
-    for archive_page in sorted(globmod.glob(
-            os.path.join(feed_dir, "[0-9][0-9][0-9][0-9]",
-                         "[0-9][0-9]", "index.html"))):
-        rel = os.path.relpath(archive_page, feed_dir)
-        url = upload_file(r2, archive_page, rel, content_type="text/html")
-        print(f"{_c('35', '[Site]')} {_c('1', rel)}: "
-              f"{_c('2', url)}", file=sys.stderr)
+    # Episode pages and listings can link to these visualizations.
+    viz_dir = os.path.join(project_root, "viz")
+    if os.path.isdir(viz_dir):
+        for viz_file in sorted(globmod.glob(os.path.join(viz_dir, "*.html"))):
+            r2_key = f"viz/{os.path.basename(viz_file)}"
+            url = upload_file(r2, viz_file, r2_key,
+                              content_type="text/html")
+            print(f"{_c('35', '[Site]')} {_c('1', r2_key)}: "
+                  f"{_c('2', url)}", file=sys.stderr)
 
     # Upload individual episode pages (episodes/{slug}/index.html)
     # R2 doesn't auto-resolve directory indexes, so upload at both keys
@@ -546,6 +539,15 @@ def _publish_site(config):
     print(f"{_c('35', '[Site]')} {len(ep_pages)} episode pages uploaded",
           file=sys.stderr)
 
+    # Archive listings must not advertise episode pages before they exist.
+    for archive_page in sorted(globmod.glob(
+            os.path.join(feed_dir, "[0-9][0-9][0-9][0-9]",
+                         "[0-9][0-9]", "index.html"))):
+        rel = os.path.relpath(archive_page, feed_dir)
+        url = upload_file(r2, archive_page, rel, content_type="text/html")
+        print(f"{_c('35', '[Site]')} {_c('1', rel)}: "
+              f"{_c('2', url)}", file=sys.stderr)
+
     # Upload conference pages (conference/{id}/index.html)
     conf_pages = sorted(globmod.glob(
             os.path.join(feed_dir, "conference", "*", "index.html")))
@@ -560,15 +562,27 @@ def _publish_site(config):
     print(f"{_c('35', '[Site]')} {len(conf_pages)} conference pages uploaded",
           file=sys.stderr)
 
-    # Upload all viz HTML files
-    viz_dir = os.path.join(project_root, "viz")
-    if os.path.isdir(viz_dir):
-        for viz_file in sorted(globmod.glob(os.path.join(viz_dir, "*.html"))):
-            r2_key = f"viz/{os.path.basename(viz_file)}"
-            url = upload_file(r2, viz_file, r2_key,
-                              content_type="text/html")
+    # Keep the old homepage/feed live until all linked pages are uploaded.
+    # Any dependency upload failure propagates before these are replaced.
+    listing_files = [
+        ("sister-podcasts.html", "sister-podcasts.html", "text/html"),
+        ("sponsor.html", "sponsor.html", "text/html"),
+        ("queue.html", "queue.html", "text/html"),
+        ("queue.xml", "queue.xml", "application/xml"),
+        ("index.html", "index.html", "text/html"),
+    ]
+    for local_name, r2_key, ctype in listing_files:
+        local_path = os.path.join(feed_dir, local_name)
+        if not os.path.exists(local_path):
+            local_path = os.path.join(project_root, local_name)
+        if os.path.exists(local_path):
+            url = upload_file(r2, local_path, r2_key, content_type=ctype)
             print(f"{_c('35', '[Site]')} {_c('1', r2_key)}: "
                   f"{_c('2', url)}", file=sys.stderr)
+
+    feed_url = upload_feed(feed_path)
+    print(f"{_c('35', '[Site]')} Feed: {_c('2', feed_url)}",
+          file=sys.stderr)
 
     print(f"\n{_c('32', 'Site published!')}", file=sys.stderr)
 
@@ -580,8 +594,7 @@ def _publish_episode(config, draft=None, private=False, owner=None):
     When private=True, uploads to private/{owner}/episodes/ and skips
     RSS regeneration, site publish, and public/ copy.
     """
-    from r2_upload import publish_episode, upload_feed
-    from rss import generate_feed
+    from r2_upload import publish_episode
     import glob
     import os
     import shutil
@@ -748,10 +761,7 @@ def _publish_episode(config, draft=None, private=False, owner=None):
     except Exception as e:
         print(f"[Publish] Viz generation skipped: {e}", file=sys.stderr)
 
-    # Regenerate and upload RSS feed + site pages/assets
-    feed_path = generate_feed(config)
-    feed_url = upload_feed(feed_path)
-    print(f"[Publish] Feed: {feed_url}", file=sys.stderr)
+    # Publish listings/feed only after their page dependencies are uploaded.
     _publish_site(config)
 
     # Remove from admin drafts + delete R2 draft files now that publish succeeded

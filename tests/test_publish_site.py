@@ -1,0 +1,119 @@
+"""Publication must expose listings only after their linked pages exist."""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+import r2_upload
+import rss
+
+
+@pytest.fixture
+def publisher(monkeypatch, tmp_path):
+    source = Path(__file__).resolve().parents[1] / "gen-podcast.py"
+    spec = importlib.util.spec_from_file_location("gen_podcast_site", source)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "__file__", str(tmp_path / source.name))
+
+    keys = [
+        "feed.xml", "index.html", "queue.html", "queue.xml",
+        "sponsor.html", "sister-podcasts.html",
+        "thumbs/new-episode.webp", "2026/10/index.html",
+        "episodes/new-episode/index.html", "conference/research/index.html",
+    ]
+    for key in keys:
+        path = tmp_path / "podcasts" / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("generated content")
+    for key in ["viz/new-episode.html", "images/podcast-bg.png"]:
+        path = tmp_path / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("asset")
+
+    feed_path = tmp_path / "podcasts/feed.xml"
+    monkeypatch.setattr(rss, "generate_feed", lambda config: str(feed_path))
+    monkeypatch.setattr(r2_upload, "get_r2_client", lambda: object())
+    calls = []
+
+    def upload(client, path, key, **kwargs):
+        assert Path(path).exists()
+        calls.append(key)
+        return f"https://podcast.test/{key}"
+
+    def upload_feed(path):
+        assert Path(path) == feed_path
+        calls.append("feed.xml")
+        return "https://podcast.test/feed.xml"
+
+    monkeypatch.setattr(r2_upload, "upload_file", upload)
+    monkeypatch.setattr(r2_upload, "upload_feed", upload_feed)
+    return module, calls, upload
+
+
+def test_publish_site_uploads_dependencies_before_listings(publisher):
+    module, calls, _ = publisher
+    module._publish_site({})
+
+    episode_keys = ["episodes/new-episode/index.html", "episodes/new-episode/"]
+    for asset in ["images/podcast-bg.png", "thumbs/new-episode.webp",
+                  "viz/new-episode.html"]:
+        assert calls.index(asset) < min(calls.index(k) for k in episode_keys)
+    for listing in ["2026/10/index.html", "conference/research/index.html",
+                    "conference/research/", "index.html", "feed.xml"]:
+        assert max(calls.index(k) for k in episode_keys) < calls.index(listing)
+    assert calls[-2:] == ["index.html", "feed.xml"]
+
+
+@pytest.mark.parametrize("failed_key", [
+    "thumbs/new-episode.webp", "viz/new-episode.html",
+    "episodes/new-episode/index.html", "episodes/new-episode/",
+    "2026/10/index.html", "conference/research/index.html",
+    "conference/research/",
+])
+def test_failed_dependency_preserves_published_listings(
+        publisher, monkeypatch, failed_key):
+    module, calls, upload = publisher
+
+    def fail_upload(client, path, key, **kwargs):
+        if key == failed_key:
+            raise RuntimeError("dependency upload failed")
+        return upload(client, path, key, **kwargs)
+
+    monkeypatch.setattr(r2_upload, "upload_file", fail_upload)
+    with pytest.raises(RuntimeError, match="dependency upload failed"):
+        module._publish_site({})
+    assert not {"index.html", "feed.xml"} & set(calls)
+
+
+def test_episode_publish_does_not_upload_feed_before_site(
+        publisher, monkeypatch, tmp_path):
+    import db
+    import viz_gen
+
+    module, calls, _ = publisher
+    audio = tmp_path / "public/2026/10/new-episode.mp3"
+    audio.parent.mkdir(parents=True, exist_ok=True)
+    audio.write_bytes(b"audio")
+    db_path = tmp_path / "papers.db"
+    conn = db.get_connection(db_path)
+    db.init_db(conn)
+    episode_id = db.insert_podcast(
+        conn, "New Episode", "2026-10-09", audio_file=str(audio))
+    conn.close()
+    monkeypatch.setattr(module, "get_connection",
+                        lambda: db.get_connection(db_path))
+    monkeypatch.setattr(module, "_find_episode_by_draft", lambda draft: {
+        "id": episode_id, "title": "New Episode", "audio_file": str(audio),
+    })
+    monkeypatch.setattr(r2_upload, "publish_episode", lambda *a, **kw: {})
+    monkeypatch.setattr(viz_gen, "generate_viz", lambda *a, **kw: None)
+
+    def fail_site(config):
+        raise RuntimeError("page upload failed")
+
+    monkeypatch.setattr(module, "_publish_site", fail_site)
+    with pytest.raises(RuntimeError, match="page upload failed"):
+        module._publish_episode({}, draft=str(audio.with_suffix("")))
+    assert "feed.xml" not in calls
