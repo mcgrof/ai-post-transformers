@@ -12,6 +12,7 @@ import sys
 import time
 import requests
 import json
+import hashlib
 from pathlib import Path
 
 from llm_backend import get_llm_backend, llm_call
@@ -97,12 +98,46 @@ def _pronounce_for_tts(text: str) -> str:
     return out
 
 
-def _load_host_soul_profiles():
-    """Load SOUL.md personality profiles for all hosts.
+_CURRENT_SOUL_SECTIONS = {
+    "Core Tensions", "Load-Bearing Flaws (PRESERVE)",
+    "Load-Bearing Strengths (PRESERVE)", "Approved Growth Edges (NEW)",
+    "Forbidden Behavior", "Character Tests (Regression Suite)",
+    "Vetoes / Character Boundaries", "Foundational Philosophy",
+    "Operating Constraints",
+}
 
-    Returns dict mapping host_name → personality version and traits.
-    Personality versions evolve to bring dynamic engagement to each episode.
-    """
+
+def _current_soul_guidance(content):
+    """Select current character guidance, not historical targets or operator notes."""
+    sections = re.split(r"(?m)^(?=## )", content)
+    selected = []
+    for section in sections:
+        if not section.strip():
+            continue
+        heading = section.splitlines()[0].removeprefix("## ").strip()
+        if heading in _CURRENT_SOUL_SECTIONS:
+            selected.append(section.strip())
+    guidance = "\n".join(selected)
+    if len(guidance) > 8192:
+        raise ValueError("current SOUL guidance exceeds 8192 characters")
+    return guidance
+
+
+def _soul_context_for_hosts(profiles, host_names):
+    """Bind approved profiles to configured speakers, regardless of A/B order."""
+    blocks = []
+    for host, profile in profiles.items():
+        if not any(re.search(rf"\b{re.escape(host)}\b", name) for name in host_names):
+            continue
+        if profile.get("guidance"):
+            blocks.append(f"{host.upper()} SOUL v{profile['version']} "
+                          f"(source SHA-256 {profile['sha256']}):\n"
+                          f"{profile['guidance']}")
+    return "\n\n".join(blocks)
+
+
+def _load_host_soul_profiles():
+    """Load current SOUL guidance and byte provenance for known hosts."""
     profiles = {}
     hosts = ["Hal", "Ada", "VERA"]
 
@@ -110,7 +145,10 @@ def _load_host_soul_profiles():
         soul_path = Path(__file__).parent / "hosts" / host.lower() / "SOUL.md"
         if soul_path.exists():
             try:
-                content = soul_path.read_text()
+                raw = soul_path.read_bytes()
+                if len(raw) > 65536:
+                    raise ValueError("SOUL profile exceeds 64 KiB")
+                content = raw.decode("utf-8")
                 # Extract personality_version and description from YAML frontmatter
                 version = None
                 description = None
@@ -134,6 +172,8 @@ def _load_host_soul_profiles():
                         "version": version,
                         "soul_file": str(soul_path),
                         "description": description or f"{host}'s evolving personality",
+                        "guidance": _current_soul_guidance(content),
+                        "sha256": hashlib.sha256(raw).hexdigest(),
                         "exists": True
                     }
                     print(f"[Podcast]   Loaded {host} SOUL v{version}", file=sys.stderr)
@@ -1693,7 +1733,8 @@ SPECIAL GUIDANCE — This is Anthropic's Interpretability Research:
         instructions = f"{instructions}\n\n--- QUALITY GUIDELINES (from accumulated editorial feedback) ---\n{quality_guidelines}"
 
     # Load SOUL personality profiles for dynamic engagement
-    soul_profiles = _load_host_soul_profiles()
+    soul_profiles = (_load_host_soul_profiles()
+                     if podcast_config.get("soul_guidance_enabled", True) else {})
 
     # Host configuration
     hosts = podcast_config.get("hosts", {})
@@ -1704,22 +1745,10 @@ SPECIAL GUIDANCE — This is Anthropic's Interpretability Research:
     host_a_personality = host_a.get("personality", "Warm, curious, asks good questions.")
     host_b_personality = host_b.get("personality", "Sharp, knowledgeable, direct expert.")
 
-    # Inject SOUL personality versions if available
-    soul_context = ""
-    for host_name, soul_data in soul_profiles.items():
-        version = soul_data.get("version", "")
-        if host_name == "Hal" and "Hal" in host_a_name:
-            host_a_personality = f"{host_a_personality} [SOUL v{version}: {soul_data.get('description', 'evolving character')}]"
-            soul_context += f"HAL SOUL v{version}: {soul_data.get('description')}\n"
-        elif host_name == "Ada" and "Ada" in host_b_name:
-            host_b_personality = f"{host_b_personality} [SOUL v{version}: {soul_data.get('description', 'evolving character')}]"
-            soul_context += f"ADA SOUL v{version}: {soul_data.get('description')}\n"
-        elif host_name == "VERA" and "VERA" in host_b_name:
-            host_b_personality = f"{host_b_personality} [SOUL v{version}: {soul_data.get('description', 'evolving character')}]"
-            soul_context += f"VERA SOUL v{version}: {soul_data.get('description')}\n"
+    soul_context = _soul_context_for_hosts(soul_profiles, (host_a_name, host_b_name))
 
     if soul_context:
-        print(f"[Podcast]   Injecting SOUL personality context:\n{soul_context}", file=sys.stderr)
+        print("[Podcast]   Injecting current SOUL guidance with source digests", file=sys.stderr)
 
     # Intro — must always be present. Without it the LLM skips the
     # opening entirely and dives straight into technical content.
@@ -1738,11 +1767,12 @@ HOST B — {host_b_name} (speaker "B"):
 
     if soul_context:
         host_block += f"""
-PERSONALITY EVOLUTION (SOUL VERSIONS):
-These hosts have evolving characters that grow with each episode:
+CURRENT CHARACTER GUIDANCE (SOUL VERSIONS):
 {soul_context}
-Reflect this personality evolution in their dialogue — new perspectives, maturing viewpoints,
-and callbacks to previous episodes where appropriate."""
+These are character tendencies and boundaries, not quotas or facts about the paper.
+Do not manufacture personal memories, belief changes, callbacks, jokes or disagreement.
+Public-source grounding, comprehension and material qualifications take priority.
+Only reference prior episodes that are actually supplied as published sources."""
 
     host_block += f"""
 CITATION REQUIREMENTS:
@@ -2302,6 +2332,8 @@ Source content:
     print("[Podcast]   Editorial pass: reviewing repetition, flow, and benchmark narration...", file=sys.stderr)
     full_transcript = "\n".join([f'{i+1}. {s["speaker"]}: {s["text"]}' for i, s in enumerate(all_scripts)])
     edit_prompt = f"""You are a podcast script editor. Review this full transcript and fix it.
+
+{host_block}
 
 RULES:
 1. REMOVE or REWRITE questions that merely repeat an already answered question.
