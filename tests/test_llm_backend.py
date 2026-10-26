@@ -418,6 +418,30 @@ def test_llm_call_retries_transient_then_succeeds(monkeypatch):
     assert out == [{"speaker": "A", "text": "ok"}]
 
 
+@pytest.mark.parametrize("detail", [
+    "Failed to authenticate: OAuth session expired and could not be refreshed",
+    "authentication_error: invalid_api_key",
+    "Invalid API key",
+    "Not logged in. Please run /login",
+])
+def test_llm_call_does_not_retry_authentication_errors(monkeypatch, detail):
+    calls = []
+    message = f"Claude CLI error (rc=1, timeout=600s): stdout={detail}"
+
+    def auth_failure(*args, **kwargs):
+        calls.append(args)
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(llm_backend, "_dispatch_backend", auth_failure)
+    monkeypatch.setattr(llm_backend.time, "sleep", lambda *_: pytest.fail(
+        "Authentication failure must not enter the transient retry loop"))
+
+    with pytest.raises(RuntimeError) as exc:
+        llm_backend.llm_call({"type": "claude-cli"}, "sonnet", "hi")
+    assert str(exc.value) == message
+    assert len(calls) == 1
+
+
 def test_llm_call_does_not_retry_non_transient(monkeypatch):
     calls = {"n": 0}
 

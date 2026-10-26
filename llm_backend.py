@@ -40,6 +40,12 @@ _TRANSIENT_PATTERNS = (
     "rc=1",  # Claude CLI generic non-zero exit — usually environmental
 )
 
+_AUTH_ERROR_PATTERNS = (
+    "failed to authenticate", "authentication failed", "authentication_error",
+    "oauth session expired", "invalid api key", "invalid_api_key",
+    "not logged in",
+)
+
 
 class LLMUsageLimitError(RuntimeError):
     """Raised when a subscription limit requires a later retry."""
@@ -56,6 +62,11 @@ def _is_usage_limit_error(exc):
 
 def _is_transient_error(exc):
     msg = str(exc).lower()
+    # CLI authentication failures also carry rc=1 and timeout=Ns.
+    # Short backoffs cannot repair expired credentials; preserve the
+    # original error immediately instead of treating the wrapper as a blip.
+    if any(p in msg for p in _AUTH_ERROR_PATTERNS):
+        return False
     return any(p in msg for p in _TRANSIENT_PATTERNS)
 
 
