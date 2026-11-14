@@ -17,7 +17,7 @@ from db import (
 )
 from draft_revisions import detect_revision, assign_revision
 from elevenlabs_client import create_podcast, finalize_podcast, save_transcript, generate_srt, cleanup_podcast_tmpdir
-from image_gen import generate_episode_image
+from image_gen import DEFAULT_IMAGE_MODEL, generate_episode_image
 from local_cover import render_title_cover
 from pdf_utils import download_and_extract
 from rss import generate_feed
@@ -459,7 +459,7 @@ def _generate_episode_image(config, episode_title, abstract_or_summary,
         return None
 
     prompt = _build_image_prompt(config, episode_title, abstract_or_summary)
-    model = img_config.get("model", "gpt-image-1")
+    model = img_config.get("model", DEFAULT_IMAGE_MODEL)
     size = img_config.get("size", "1024x1024")
     quality = img_config.get("quality", "high")
 

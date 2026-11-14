@@ -1,6 +1,6 @@
 """Local fallback episode cover renderer.
 
-When the external image-generation API (currently OpenAI gpt-image-1)
+When the external image-generation API (currently the OpenAI Images API)
 is unavailable — billing cap reached, missing API key, content-policy
 rejection, transient HTTP error — episodes used to get no cover at
 all. That surfaced as a blank `.card-img-placeholder` div on the

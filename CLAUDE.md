@@ -451,7 +451,7 @@ backend auto-promotes to `codex` when the CLI is available, so
 setting `llm_backend: openai` in config.yaml is safe — it will
 not spend API credits as long as `codex` is installed.
 
-`image_gen.py` still uses the OpenAI image API (`gpt-image-1`)
+`image_gen.py` uses the OpenAI image API (`gpt-image-2.5-sunburst`)
 since no Claude/Anthropic equivalent exists. When `OPENAI_API_KEY`
 is not set, image generation is silently skipped and the episode
 is created without a cover image.

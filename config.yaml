@@ -99,7 +99,7 @@ elevenlabs:
   quality: high
 image_generation:
   enabled: true
-  model: gpt-image-1
+  model: gpt-image-2.5-sunburst
   size: 1024x1024
   quality: medium
   style_prompt: Dark-themed podcast infographic cover art. Deep navy/charcoal background

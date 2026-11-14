@@ -3,7 +3,7 @@
 
 Scans the Anchor RSS feed and local DB for episodes using a
 generic placeholder image or no image at all. Generates custom
-cover art via OpenAI gpt-image-1 and uploads to R2. Updates
+cover art via the OpenAI Images API and uploads to R2. Updates
 the anchor_feed.xml and DB records so the RSS feed picks up
 the new images on next regeneration.
 
@@ -25,7 +25,7 @@ from pathlib import Path
 import yaml
 
 from db import get_connection, init_db, list_podcasts, update_podcast
-from image_gen import generate_episode_image
+from image_gen import DEFAULT_IMAGE_MODEL, generate_episode_image
 from local_cover import render_title_cover
 from r2_upload import get_r2_client, upload_file
 
@@ -187,7 +187,7 @@ def _generate_one(ep, config, r2_client, dry_run=False):
 
     prompt = _build_prompt(config, title, ep.get("description", ""))
     img_config = config.get("image_generation", {})
-    model = img_config.get("model", "gpt-image-1")
+    model = img_config.get("model", DEFAULT_IMAGE_MODEL)
     size = img_config.get("size", "1024x1024")
     quality = img_config.get("quality", "medium")
 

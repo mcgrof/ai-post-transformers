@@ -1,9 +1,11 @@
-"""Episode cover art generation via OpenAI gpt-image-1 API."""
+"""Episode cover art generation via the OpenAI Images API."""
 
 import base64
 import json
 import os
 import sys
+
+DEFAULT_IMAGE_MODEL = "gpt-image-2.5-sunburst"
 
 
 def _get_openai_api_key():
@@ -26,7 +28,7 @@ def generate_episode_image(prompt, output_path, model=None,
     Args:
         prompt: Text prompt describing the desired infographic.
         output_path: Path to write the generated PNG file.
-        model: OpenAI image model (default: gpt-image-1).
+        model: OpenAI image model (default: gpt-image-2.5-sunburst).
         size: Image dimensions (default: 1024x1024).
         quality: Image quality tier (default: medium).
         config: Application config dict.
@@ -36,14 +38,15 @@ def generate_episode_image(prompt, output_path, model=None,
     """
     key = _get_openai_api_key()
     if not key:
-        print("[Image] Skipping: OPENAI_API_KEY not set", file=sys.stderr)
+        print("[Image] WARNING: Skipping: OPENAI_API_KEY not set",
+              file=sys.stderr)
         return None
 
     import openai
     client = openai.OpenAI(api_key=key)
 
     if model is None:
-        model = "gpt-image-1"
+        model = DEFAULT_IMAGE_MODEL
     if quality is None:
         quality = "medium"
 
@@ -58,7 +61,7 @@ def generate_episode_image(prompt, output_path, model=None,
             quality=quality,
         )
 
-        # gpt-image-1 returns base64
+        # GPT Image models return base64.
         image_data = result.data[0]
         if hasattr(image_data, "b64_json") and image_data.b64_json:
             img_bytes = base64.b64decode(image_data.b64_json)
@@ -68,7 +71,7 @@ def generate_episode_image(prompt, output_path, model=None,
             import urllib.request
             urllib.request.urlretrieve(image_data.url, output_path)
         else:
-            print("[Image] No image data in response", file=sys.stderr)
+            print("[Image] WARNING: No image data in response", file=sys.stderr)
             return None
 
         fsize = os.path.getsize(output_path)
@@ -77,5 +80,5 @@ def generate_episode_image(prompt, output_path, model=None,
         return output_path
 
     except Exception as e:
-        print(f"[Image] Generation failed: {e}", file=sys.stderr)
+        print(f"[Image] WARNING: Generation failed: {e}", file=sys.stderr)
         return None
