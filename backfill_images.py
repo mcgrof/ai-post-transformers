@@ -10,6 +10,7 @@ the new images on next regeneration.
 Usage:
     .venv/bin/python backfill_images.py          # generate + upload
     .venv/bin/python backfill_images.py --dry-run # show what would run
+    .venv/bin/python backfill_images.py --replace-fallbacks --since 2026-10-01
 """
 
 import argparse
@@ -18,15 +19,18 @@ import os
 import re
 import sys
 import time
+import uuid
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date
 from pathlib import Path
+from urllib.parse import urlparse
 
 import yaml
 
 from db import get_connection, init_db, list_podcasts, update_podcast
 from image_gen import DEFAULT_IMAGE_MODEL, generate_episode_image
-from local_cover import render_title_cover
+from local_cover import is_title_cover, render_title_cover
 from r2_upload import get_r2_client, upload_file
 
 ITUNES_NS = "http://www.itunes.com/dtds/podcast-1.0.dtd"
@@ -81,6 +85,8 @@ DESIGN REQUIREMENTS:
 - Use clean data visualization elements (simple charts, percentage rings, arrows)
 - Modern minimalist infographic style — NOT cluttered
 - Text must be LEGIBLE and SPELLED CORRECTLY
+- Use only the provided published title and description. Do not invent
+  statistics or results; use qualitative labels when no metrics are provided.
 - 1024x1024 square format suitable for podcast feed
 - Professional, tech-forward aesthetic"""
 
@@ -132,8 +138,9 @@ def _find_anchor_episodes_needing_images(anchor_path):
     return needs_image, tree
 
 
-def _find_db_episodes_needing_images(episode_id=None):
-    """Find DB episodes with no image_file set.
+def _find_db_episodes_needing_images(
+        episode_id=None, *, replace_fallbacks=False, since=None):
+    """Find public published episodes needing a cover or fallback replacement.
 
     Returns a list of dicts with id, title, description, audio_file.
     """
@@ -146,12 +153,23 @@ def _find_db_episodes_needing_images(episode_id=None):
     for ep in episodes:
         if episode_id is not None and ep.get("id") != episode_id:
             continue
-        if ep.get("image_file"):
+        if ep.get("visibility") == "private":
             continue
         # Skip drafts
         audio = ep.get("audio_file") or ""
-        if "/drafts/" in audio:
+        if not audio or "drafts" in Path(audio).parts:
             continue
+        if since:
+            published = ep.get("published_at") or ep.get("publish_date") or ""
+            if published[:10] < str(since):
+                continue
+        image_file = ep.get("image_file")
+        if image_file:
+            if not replace_fallbacks:
+                continue
+            if Path(image_file).is_file() and not is_title_cover(
+                    image_file, ep.get("title", "")):
+                continue
 
         needs_image.append({
             "id": ep["id"],
@@ -164,7 +182,8 @@ def _find_db_episodes_needing_images(episode_id=None):
     return needs_image
 
 
-def _generate_one(ep, config, r2_client, dry_run=False):
+def _generate_one(ep, config, r2_client, dry_run=False,
+                  replace_fallbacks=False):
     """Generate image for one episode, upload to R2, return R2 URL.
 
     Returns (ep, r2_url) on success, (ep, None) on failure.
@@ -174,7 +193,8 @@ def _generate_one(ep, config, r2_client, dry_run=False):
     local_path = OUTPUT_DIR / filename
 
     # Skip if already generated locally
-    if local_path.exists():
+    if local_path.exists() and not (
+            replace_fallbacks and is_title_cover(local_path, title)):
         r2_key = f"episodes/{filename}"
         if dry_run:
             return (ep, f"(cached) {r2_key}")
@@ -190,10 +210,16 @@ def _generate_one(ep, config, r2_client, dry_run=False):
     model = img_config.get("model", DEFAULT_IMAGE_MODEL)
     size = img_config.get("size", "1024x1024")
     quality = img_config.get("quality", "medium")
+    # Replacements get a new URL so podcast clients refresh cached art.
+    # Stage the request separately to preserve the existing fallback on error.
+    output_path = local_path
+    if replace_fallbacks:
+        output_path = local_path.with_name(
+            f".{local_path.stem}-{uuid.uuid4().hex}.png")
 
     try:
         result = generate_episode_image(
-            prompt, str(local_path), model=model,
+            prompt, str(output_path), model=model,
             size=size, quality=quality, config=config)
     except Exception as e:
         _log("Error", f"Generation failed for '{title[:50]}': {e}")
@@ -205,7 +231,11 @@ def _generate_one(ep, config, r2_client, dry_run=False):
     # at its billing cap. The fallback writes a deterministic
     # title-on-gradient PNG that backfill_images.py treats as a
     # real cover for upload + DB update.
-    if not result or not local_path.exists():
+    if not result or not output_path.exists():
+        if replace_fallbacks:
+            output_path.unlink(missing_ok=True)
+            _log("Error", f"No replacement generated for '{title[:50]}'")
+            return (ep, None)
         try:
             _log("Local",
                  f"OpenAI unavailable; rendering local cover for "
@@ -219,6 +249,21 @@ def _generate_one(ep, config, r2_client, dry_run=False):
                  f"'{title[:50]}': {fe}")
             return (ep, None)
 
+    if replace_fallbacks:
+        from PIL import Image
+
+        try:
+            with Image.open(output_path) as image:
+                image.verify()
+        except (OSError, ValueError):
+            output_path.unlink(missing_ok=True)
+            _log("Error", f"Invalid replacement image for '{title[:50]}'")
+            return (ep, None)
+        content_hash = hashlib.sha256(output_path.read_bytes()).hexdigest()[:10]
+        filename = f"{local_path.stem}-{content_hash}.png"
+        local_path = OUTPUT_DIR / filename
+        output_path.replace(local_path)
+
     # Upload to R2
     r2_key = f"episodes/{filename}"
     try:
@@ -229,7 +274,8 @@ def _generate_one(ep, config, r2_client, dry_run=False):
         return (ep, None)
 
 
-def run_backfill(config, dry_run=False, workers=4, episode_id=None):
+def run_backfill(config, dry_run=False, workers=4, episode_id=None,
+                 replace_fallbacks=False, since=None):
     """Main entry point for backfilling episode cover art."""
     t0 = time.time()
 
@@ -238,8 +284,10 @@ def run_backfill(config, dry_run=False, workers=4, episode_id=None):
     # Collect episodes needing images
     anchor_eps, anchor_tree = (
         _find_anchor_episodes_needing_images(anchor_path)
-        if anchor_path.exists() else ([], None))
-    db_eps = _find_db_episodes_needing_images(episode_id=episode_id)
+        if anchor_path.exists() and episode_id is None and since is None
+        and not replace_fallbacks else ([], None))
+    db_eps = _find_db_episodes_needing_images(
+        episode_id=episode_id, replace_fallbacks=replace_fallbacks, since=since)
 
     all_eps = anchor_eps + db_eps
     if not all_eps:
@@ -265,7 +313,8 @@ def run_backfill(config, dry_run=False, workers=4, episode_id=None):
     failed = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {
-            pool.submit(_generate_one, ep, config, r2_client): ep
+            pool.submit(_generate_one, ep, config, r2_client,
+                        replace_fallbacks=replace_fallbacks): ep
             for ep in all_eps
         }
         for future in as_completed(futures):
@@ -291,7 +340,7 @@ def run_backfill(config, dry_run=False, workers=4, episode_id=None):
             elif ep["source"] == "db":
                 # Update DB with local image path
                 local_file = str(
-                    OUTPUT_DIR / _stable_filename(ep["title"]))
+                    OUTPUT_DIR / Path(urlparse(url).path).name)
                 conn = get_connection()
                 init_db(conn)
                 update_podcast(conn, ep["id"],
@@ -325,6 +374,7 @@ def run_backfill(config, dry_run=False, workers=4, episode_id=None):
         _log("Next",
              "run 'make publish-site' to regenerate feed with "
              "new images")
+    return {"succeeded": succeeded, "failed": failed}
 
 
 def main():
@@ -339,18 +389,28 @@ def main():
     parser.add_argument(
         "--episode-id", type=int,
         help="limit backfill to one DB episode id")
+    parser.add_argument(
+        "--since", type=date.fromisoformat, metavar="YYYY-MM-DD",
+        help="limit to DB episodes published on or after this date")
+    parser.add_argument(
+        "--replace-fallbacks", action="store_true",
+        help="replace local title cards and missing covers with generated art")
     args = parser.parse_args()
 
     config_path = Path(__file__).parent / "config.yaml"
     with open(config_path) as f:
         config = yaml.safe_load(f)
 
-    run_backfill(
+    result = run_backfill(
         config,
         dry_run=args.dry_run,
         workers=args.workers,
         episode_id=args.episode_id,
+        replace_fallbacks=args.replace_fallbacks,
+        since=args.since,
     )
+    if args.replace_fallbacks and result and result["failed"]:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -58,6 +58,26 @@ def _color_from_title(
     return accent, dark
 
 
+def is_title_cover(image_path, title: str) -> bool:
+    """Recognize our deterministic fallback without relying on file size."""
+    from PIL import Image
+
+    try:
+        with Image.open(image_path) as image:
+            if image.width != image.height or image.width < 64:
+                return False
+            image = image.convert("RGB")
+            accent, dark = _color_from_title(title)
+            return (
+                image.getpixel((0, 0)) == accent
+                and image.getpixel((image.width - 1, 0)) == dark
+                and image.getpixel((image.width - 1, image.height - 1))
+                == tuple(int(channel * 0.5) for channel in accent)
+            )
+    except (OSError, ValueError):
+        return False
+
+
 def _load_font(path: Optional[str], size: int):
     """Load a TTF; fall back to PIL bitmap default if path is None
     or the load fails for any reason."""
