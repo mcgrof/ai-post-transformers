@@ -240,11 +240,11 @@ def _piper_command():
             _PIPER_COMMAND = [exe, "-m", "piper"]
             return _PIPER_COMMAND
         tried.append(f"{exe}: no piper module")
-    if shutil.which("piper"):
-        # Last resort: the wrapper, which may or may not import.
-        _PIPER_COMMAND = ["piper"]
-        return _PIPER_COMMAND
     raise RuntimeError("no interpreter can import piper (" + "; ".join(tried) + ")")
+
+
+class _TTSUnavailableError(RuntimeError):
+    """A temporary provider failure that permits the auto-mode fallback."""
 
 
 def tts_segment(text, voice_id, output_path, config=None):
@@ -282,7 +282,12 @@ def tts_segment(text, voice_id, output_path, config=None):
     try:
         return _tts_elevenlabs(text, voice_id, output_path)
     except Exception as e:
-        if "quota_exceeded" not in str(e) and "API key" not in str(e):
+        unavailable = isinstance(
+            e, (requests.ConnectionError, requests.Timeout,
+                requests.exceptions.ChunkedEncodingError, _TTSUnavailableError)
+        )
+        if (not unavailable and "quota_exceeded" not in str(e)
+                and "API key" not in str(e)):
             raise
         print(f"[TTS] ElevenLabs unavailable, trying Kokoro", file=sys.stderr)
 
@@ -295,26 +300,44 @@ def tts_segment(text, voice_id, output_path, config=None):
 
 
 def _tts_elevenlabs(text, voice_id, output_path):
-    """Generate speech using ElevenLabs API."""
+    """Generate speech with bounded retries for temporary provider failures."""
     key = get_api_key()
-    resp = requests.post(
-        f"{BASE_URL}/text-to-speech/{voice_id}",
-        headers={"xi-api-key": key, "Content-Type": "application/json"},
-        json={
-            "text": text,
-            "model_id": "eleven_multilingual_v2",
-            "voice_settings": {"stability": 0.5, "similarity_boost": 0.75}
-        },
-        stream=True
-    )
-    if resp.status_code == 200:
-        with open(output_path, "wb") as f:
-            for chunk in resp.iter_content(chunk_size=4096):
-                f.write(chunk)
-        return output_path
-    if "quota_exceeded" in resp.text:
-        raise RuntimeError("quota_exceeded")
-    raise RuntimeError(f"TTS failed ({resp.status_code}): {resp.text[:200]}")
+    for attempt in range(3):
+        resp = None
+        try:
+            resp = requests.post(
+                f"{BASE_URL}/text-to-speech/{voice_id}",
+                headers={"xi-api-key": key, "Content-Type": "application/json"},
+                json={
+                    "text": text,
+                    "model_id": "eleven_multilingual_v2",
+                    "voice_settings": {"stability": 0.5, "similarity_boost": 0.75}
+                },
+                stream=True,
+                timeout=(10, 90),
+            )
+            if resp.status_code == 200:
+                with open(output_path, "wb") as f:
+                    for chunk in resp.iter_content(chunk_size=4096):
+                        f.write(chunk)
+                return output_path
+            if "quota_exceeded" in resp.text:
+                raise RuntimeError("quota_exceeded")
+            message = f"TTS failed ({resp.status_code}): {resp.text[:200]}"
+            if resp.status_code == 429 or resp.status_code >= 500:
+                raise _TTSUnavailableError(message)
+            raise RuntimeError(message)
+        except (requests.ConnectionError, requests.Timeout,
+                requests.exceptions.ChunkedEncodingError, _TTSUnavailableError):
+            # A streamed response may have failed after writing some audio.
+            # Never leave that truncated segment available for assembly.
+            Path(output_path).unlink(missing_ok=True)
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
+        finally:
+            if resp is not None:
+                resp.close()
 
 
 def _tts_piper(text, voice_id, output_path):
@@ -344,10 +367,12 @@ def _tts_piper(text, voice_id, output_path):
         )
         if proc.returncode != 0:
             raise RuntimeError(f"Piper TTS failed: {proc.stderr[:200]}")
-        subprocess.run(
+        conversion = subprocess.run(
             ["ffmpeg", "-y", "-i", wav_path, "-codec:a", "libmp3lame", "-b:a", "64k", output_path],
             capture_output=True, timeout=60
         )
+        if conversion.returncode != 0:
+            raise RuntimeError(f"Piper conversion failed: {conversion.stderr[:200]}")
         return output_path
     finally:
         # Always clean up the intermediate wav, even on ffmpeg failure.
@@ -439,6 +464,7 @@ def _tts_kokoro(text, voice_id, output_path):
     import subprocess
     import tempfile
     import uuid
+    import shlex
 
     # Map ElevenLabs voice IDs to Kokoro voices
     # Ada Shannon (HBQuDIqftrmAQQAHSWnF) -> af_kore (American female)
@@ -457,6 +483,7 @@ def _tts_kokoro(text, voice_id, output_path):
     work = podcast_work_dir()
     _require_free_space(work, 256 * 2**20, "Kokoro TTS")
     script_id = uuid.uuid4().hex[:8]
+    container_name = f"podcast-kokoro-{uuid.uuid4().hex}"
     script_path = os.path.join(work, f"kokoro_tts_{script_id}.py")
     wav_path = os.path.join(work, f"kokoro_out_{script_id}.wav")
 
@@ -489,11 +516,29 @@ print(f"Wrote {{len(full_audio)}} samples to {{output_path}}")
 
         # Run Kokoro via Docker, with the work directory bind-mounted at
         # the same path so the script's paths hold inside the container.
-        proc = subprocess.run(
-            ["sg", "docker", "-c",
-             f"docker run --rm --entrypoint python3 -v {work}:{work} kokoro-tts {script_path}"],
-            capture_output=True, text=True, timeout=300
-        )
+        command = shlex.join([
+            "docker", "run", "--rm", "--name", container_name,
+            "--entrypoint", "python3", "-v", f"{work}:{work}",
+            "kokoro-tts", script_path,
+        ])
+        try:
+            proc = subprocess.run(
+                ["sg", "docker", "-c", command],
+                capture_output=True, text=True, timeout=300,
+            )
+        except subprocess.TimeoutExpired:
+            # Killing the Docker CLI leaves its container running. Remove
+            # only this invocation's named container before using Piper.
+            try:
+                subprocess.run(
+                    ["sg", "docker", "-c",
+                     shlex.join(["docker", "rm", "-f", container_name])],
+                    capture_output=True, timeout=15, check=True,
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"[TTS] Could not remove {container_name}: {exc}",
+                      file=sys.stderr)
+            raise
 
         if proc.returncode != 0:
             raise RuntimeError(f"Kokoro TTS failed: {proc.stderr[:200]}")
