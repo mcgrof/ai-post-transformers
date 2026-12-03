@@ -62,6 +62,15 @@ def test_aliases_require_authors_and_combined_citations_are_not_split(cache):
     assert cache.resolved_url(title) is None
 
 
+def test_expanded_abbreviation_matches_the_published_title_with_authors(cache):
+    cache.add_records([paper(
+        "DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving",
+        authors=["Yinmin Zhong"], year="2024")])
+    abbreviated = "DistServe: Disaggregating Prefill and Decoding for Goodput-Optimized LLM Serving"
+    assert cache.match(abbreviated) is None
+    assert cache.match(abbreviated, "Zhong et al., 2024")["match_kind"] == "alias"
+
+
 def test_ambiguous_generic_title_needs_this_citations_authors_and_year(cache):
     cache.add_records([
         paper("Deep Learning", identity="doi:book", url="https://doi.org/book",

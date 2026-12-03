@@ -41,6 +41,15 @@ def title_variants(title):
     for part in re.findall(r"\(([^)]+)\)", title):
         if len(part.split()) >= 4:
             result.append((part.strip(), True))
+    # Bibliographies often abbreviate the same published title. Require the
+    # citation's author evidence for these aliases, as for parenthetical ones.
+    for variant, _ in list(result):
+        if len(variant.split()) < 4:
+            continue
+        expanded = re.sub(r"\bLLMs\b", "large language models", variant, flags=re.I)
+        expanded = re.sub(r"\bLLM\b", "large language model", expanded, flags=re.I)
+        if title_key(expanded) != title_key(variant):
+            result.append((expanded, True))
     return result
 
 
