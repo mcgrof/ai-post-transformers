@@ -13,6 +13,7 @@ import sys
 import time
 import unicodedata
 from contextlib import contextmanager
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -250,11 +251,19 @@ def _metadata_get_locked(url, params, cache, provider, interval):
             cache.defer_requests(provider, 2 ** attempt)
             continue
         if response.status_code == 429 or response.status_code >= 500:
+            if response.status_code == 429:
+                default_delay = 120 if provider == "arxiv" else 10
+            else:
+                default_delay = 2 ** attempt
+            retry_after = response.headers.get("Retry-After", "")
             try:
-                delay = float(response.headers.get("Retry-After", "120"))
+                delay = float(retry_after)
             except ValueError:
-                delay = 120
-            cache.defer_requests(provider, max(60, delay))
+                try:
+                    delay = parsedate_to_datetime(retry_after).timestamp() - time.time()
+                except (ValueError, TypeError, OverflowError):
+                    delay = default_delay
+            cache.defer_requests(provider, max(1, delay))
             if attempt < 2:
                 continue
         response.raise_for_status()

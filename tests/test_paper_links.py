@@ -217,6 +217,25 @@ def test_rate_limit_honors_retry_after_before_retrying(cache, monkeypatch):
     assert delays == [180]
 
 
+@pytest.mark.parametrize("status, headers, expected", [
+    (429, {"Retry-After": "Thu, 01 Jan 1970 00:10:00 GMT"}, 600),
+    (429, {}, 10),
+    (503, {}, 1),
+])
+def test_retry_dates_and_transient_failures_use_appropriate_delays(
+        cache, monkeypatch, status, headers, expected):
+    failed, success = Response(), Response()
+    failed.status_code, failed.headers = status, headers
+    responses = iter([failed, success])
+    delays = []
+    monkeypatch.setattr(links.time, "time", lambda: 0)
+    monkeypatch.setattr(cache, "reserve_request", lambda *a: None)
+    monkeypatch.setattr(cache, "defer_requests", lambda provider, seconds: delays.append(seconds))
+    monkeypatch.setattr(links.requests, "get", lambda *a, **k: next(responses))
+    links._metadata_get("https://example.org", {}, cache, "crossref", 1.1)
+    assert delays == [expected]
+
+
 def test_metadata_requests_share_the_providers_single_concurrency_slot(cache, monkeypatch):
     import threading
     import time
