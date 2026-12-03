@@ -45,6 +45,12 @@ def test_exact_match_ignores_punctuation_but_never_guesses_a_paper(cache):
     assert cache.match("A nonexistent paper", "Vaswani, 2017") is None
 
 
+def test_title_normalization_keeps_meaningful_unicode_letters_distinct(cache):
+    cache.add_records([paper("An α Model for Sequence Learning")])
+    assert cache.match("An α Model for Sequence Learning")
+    assert cache.match("An β Model for Sequence Learning") is None
+
+
 def test_aliases_require_authors_and_combined_citations_are_not_split(cache):
     cache.add_records([paper()])
     title = "Attention Is All You Need (Transformer)"
@@ -80,6 +86,14 @@ def test_deduplicates_index_copies_and_prefers_arxiv_pdf(cache):
         paper(identity="doi:10.1/test", provider="crossref", url="https://doi.org/10.1/test"),
     ])
     assert cache.match("Attention Is All You Need")["url"] == "https://arxiv.org/pdf/1706.03762"
+
+
+def test_index_duplicates_do_not_hide_actual_paper_locations(cache):
+    cache.add_records([
+        paper(identity="openalex:index", provider="openalex", url="https://ci.nii.ac.jp/123"),
+        paper(identity="publisher:paper", provider="openalex", url="https://proceedings.test/paper.pdf"),
+    ])
+    assert cache.match("Attention Is All You Need")["url"] == "https://proceedings.test/paper.pdf"
 
 
 def test_repair_handles_anchors_raw_urls_and_preserves_visualization(cache):

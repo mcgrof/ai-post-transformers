@@ -21,11 +21,13 @@ import requests
 CACHE_PATH = Path(__file__).parent / "paper_links.db"
 USER_AGENT = "paper-feed/1.0 (+https://podcast.do-not-panic.com)"
 SCHOLAR_URL = re.compile(r'https?://scholar\.google\.com/scholar\?[^\s<>"\']+')
+INDEX_HOSTS = {"scholar.google.com", "openalex.org", "www.semanticscholar.org",
+               "www.researchgate.net", "ci.nii.ac.jp", "cir.nii.ac.jp", "dblp.org"}
 
 
 def title_key(title):
     text = unicodedata.normalize("NFKD", html.unescape(title or ""))
-    return re.sub(r"[^a-z0-9]", "", text.encode("ascii", "ignore").decode().lower())
+    return "".join(character for character in text.lower() if character.isalnum())
 
 
 def title_variants(title):
@@ -87,6 +89,12 @@ class PaperLinkCache:
                     provider TEXT PRIMARY KEY, last_request REAL NOT NULL
                 );
             """)
+            if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+                conn.executemany("UPDATE metadata SET title_key=? WHERE identity=?",
+                                 [(title_key(row["title"]), row["identity"])
+                                  for row in conn.execute("SELECT identity,title FROM metadata")])
+                conn.execute("DELETE FROM resolutions")
+                conn.execute("PRAGMA user_version=1")
 
     @contextmanager
     def connect(self):
@@ -172,6 +180,11 @@ class PaperLinkCache:
                  if v[0]["url"].startswith("https://arxiv.org/pdf/")}
         if arxiv:
             candidates = arxiv
+        # A duplicate index record must not make a verified publisher or
+        # proceedings link look ambiguous, or replace one search index with
+        # another index when no actual paper location was found.
+        candidates = {k: v for k, v in candidates.items()
+                      if urlparse(v[0]["url"]).netloc.lower() not in INDEX_HOSTS}
         candidates = {v[0]["url"]: v for v in candidates.values()}
         if len(candidates) != 1:
             return None
@@ -194,11 +207,6 @@ class PaperLinkCache:
         # A short generic name needs the authors/year of this particular cite.
         if _generic_title(query):
             return None
-        with self.connect() as conn:
-            row = conn.execute("SELECT url, match_kind FROM resolutions WHERE query=?",
-                               (query,)).fetchone()
-        if row and row["url"] and row["match_kind"] == "exact":
-            return row["url"]
         record = self.match(query)
         return record["url"] if record else None
 
