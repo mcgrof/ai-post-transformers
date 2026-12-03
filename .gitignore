@@ -4,6 +4,8 @@ __pycache__/
 
 # Local database and generated runtime state.
 *.db
+*.db-shm
+*.db-wal
 papers.db
 queue/
 queue.yaml

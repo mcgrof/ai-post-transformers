@@ -33,7 +33,7 @@ def test_resolve_source_info_prefers_db_metadata_for_arxiv():
     assert info["title"].startswith("Lookahead Q-Cache")
     assert info["authors"] == "A. Author, B. Author"
     assert info["year"] == "2025"
-    assert info["url"] == "http://arxiv.org/abs/2505.20334"
+    assert info["url"] == "https://arxiv.org/pdf/2505.20334"
 
 
 def test_format_source_entry_uses_title_not_bare_url():
@@ -46,3 +46,8 @@ def test_format_source_entry_uses_title_not_bare_url():
     )
     assert lines[0] == "  1. FlashAttention-4: Fast and Accurate Attention — Tri Dao, Jay Shah, 2026"
     assert lines[1] == "     https://arxiv.org/pdf/2603.05451v1"
+
+
+def test_unknown_reference_remains_a_citation_without_a_search_url():
+    assert _format_source_entry(2, "Unverified Work", "An Author", "2026", "") == [
+        "  2. Unverified Work — An Author, 2026"]

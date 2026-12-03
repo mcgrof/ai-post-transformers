@@ -21,7 +21,8 @@ from image_gen import DEFAULT_IMAGE_MODEL, generate_episode_image
 from local_cover import render_title_cover
 from pdf_utils import download_and_extract
 from rss import generate_feed
-from scholar_urls import scholar_search_url, repair_description
+from scholar_urls import repair_description
+from paper_links import canonical_arxiv_pdf, resolve_reference_urls
 from soul_reasons import select_opening_reason, track_opening_reason
 
 
@@ -275,7 +276,8 @@ def _extract_arxiv_id(url):
 
 def _resolve_source_info(conn, url, fallback_title=""):
     """Resolve a source URL into title/authors/year/url metadata when possible."""
-    info = {"title": fallback_title or url, "authors": "", "year": "", "url": url}
+    info = {"title": fallback_title or url, "authors": "", "year": "",
+            "url": canonical_arxiv_pdf(url) or url}
     arxiv_id = _extract_arxiv_id(url)
     if not arxiv_id:
         return info
@@ -312,7 +314,7 @@ def _resolve_source_info(conn, url, fallback_title=""):
         "title": paper.get("title") or fallback_title or arxiv_id,
         "authors": ", ".join(authors) if isinstance(authors, list) else (authors or ""),
         "year": year,
-        "url": paper.get("arxiv_url") or url,
+        "url": canonical_arxiv_pdf(url) or paper.get("arxiv_url") or url,
     })
     return info
 
@@ -575,6 +577,9 @@ def generate_podcast(config, arxiv_id=None):
         save_transcript(script, str(transcript_file), host_names)
         generate_srt(script, segments, str(srt_file), host_names=host_names)
 
+        # Persist verified direct links with the script metadata as well.
+        sources = resolve_reference_urls(sources, online=True)
+
         # Save script JSON for future use
         script_file = audio_file.with_suffix(".json")
         with open(script_file, "w") as f:
@@ -621,10 +626,8 @@ def generate_podcast(config, arxiv_id=None):
             authors_str = s.get('authors', '?')
             year_str = s.get('year', '?')
             url_str = s.get('url', '')
-            if not url_str:
-                url_str = scholar_search_url(title_str)
-            desc_lines.append(f"  {src_num}. {title_str} — {authors_str}, {year_str}")
-            desc_lines.append(f"     {url_str}")
+            desc_lines.extend(_format_source_entry(
+                src_num, title_str, authors_str, year_str, url_str))
             src_num += 1
 
     description = "\n".join(desc_lines)
@@ -945,6 +948,9 @@ def generate_podcast_from_urls(urls, config, goal=None, description_guidance=Non
         save_transcript(script, str(transcript_file), host_names)
         generate_srt(script, segments, str(srt_file), host_names=host_names)
 
+        # Persist verified direct links with the script metadata as well.
+        sources = resolve_reference_urls(sources, online=True)
+
         # Save script JSON
         script_file = audio_file.with_suffix(".json")
         with open(script_file, "w") as f:
@@ -981,10 +987,8 @@ def generate_podcast_from_urls(urls, config, goal=None, description_guidance=Non
             authors_str = s.get('authors', '?')
             year_str = s.get('year', '?')
             url_str = s.get('url', '')
-            if not url_str:
-                url_str = scholar_search_url(title_str)
-            desc_lines.append(f"  {src_num}. {title_str} — {authors_str}, {year_str}")
-            desc_lines.append(f"     {url_str}")
+            desc_lines.extend(_format_source_entry(
+                src_num, title_str, authors_str, year_str, url_str))
             src_num += 1
     description = "\n".join(desc_lines)
     # Safety net: canonicalize any Scholar link that slipped in raw (e.g.
