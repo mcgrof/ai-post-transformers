@@ -155,6 +155,16 @@ def _format_sources_html(sources_raw):
 
 
 
+def _visualization_label_text(value):
+    """Normalize historical line wrapping and double-escaped label text."""
+    for _ in range(4):
+        decoded = html.unescape(value)
+        if decoded == value:
+            break
+        value = decoded
+    return " ".join(value.split())
+
+
 def _link_visualization_labels(description, *, known_links=None):
     """Make the complete visualization label clickable, including its prefix."""
     links = known_links if known_links is not None else _extract_viz_links(description)
@@ -176,7 +186,7 @@ def _link_visualization_labels(description, *, known_links=None):
     # Sources normalization can leave a plain-text copy of a known label.
     # Reuse its verified URL rather than leave that copy unclickable.
     for title, url in links:
-        label = prefix + " " + title
+        label = _visualization_label_text(prefix + " " + title)
         for node in list(soup.find_all(string=True)):
             if node.find_parent(["a", "script", "style"]) or label not in node:
                 continue
@@ -192,6 +202,37 @@ def _link_visualization_labels(description, *, known_links=None):
             for part in replacement:
                 node.insert_before(part)
             node.extract()
+        # Some legacy copies wrap a title across <br> siblings, or contain
+        # literal &amp; text left over from double escaping. Only join an exact
+        # copy of a known label, keeping surrounding citations untouched.
+        for node in list(soup.find_all(string=True)):
+            if (node.parent is None or node.find_parent(["a", "script", "style"])
+                    or prefix not in node):
+                continue
+            start = str(node).find(prefix)
+            text = ""
+            pieces = []
+            for part in [node, *list(node.next_siblings)]:
+                if isinstance(part, NavigableString):
+                    text += str(part)[start:] if part is node else str(part)
+                elif getattr(part, "name", None) == "br":
+                    text += " "
+                else:
+                    break
+                pieces.append(part)
+                candidate = _visualization_label_text(text)
+                if candidate == label:
+                    anchor = soup.new_tag("a", href=url)
+                    anchor["target"] = "_blank"
+                    anchor.string = label
+                    if start:
+                        node.insert_before(NavigableString(str(node)[:start]))
+                    node.insert_before(anchor)
+                    for piece in pieces:
+                        piece.extract()
+                    break
+                if len(candidate) > len(label):
+                    break
     return str(soup)
 
 
@@ -760,7 +801,7 @@ def _extract_viz_links(desc):
     soup = BeautifulSoup(desc, "html.parser")
     prefix = "Interactive Visualization:"
     for anchor in soup.find_all("a", href=True):
-        label = anchor.get_text(" ", strip=True)
+        label = _visualization_label_text(anchor.get_text(" ", strip=True))
         previous = anchor.previous_sibling
         if label.startswith(prefix):
             title = label[len(prefix):].strip()
@@ -779,7 +820,7 @@ def _extract_viz_links(desc):
         url = m.group(2).strip()
         # Skip if already captured via anchor format
         if not any(u == url for _, u in viz):
-            viz.append((m.group(1).strip(), url))
+            viz.append((_visualization_label_text(m.group(1)), url))
     return viz
 
 

@@ -60,3 +60,30 @@ def test_feed_description_uses_the_complete_link():
     }, "https://podcast.test/episodes")
     description = channel.findtext("item/description")
     assert BeautifulSoup(description, "html.parser").find("a").get_text().startswith("Interactive")
+
+
+def test_wrapped_duplicate_label_is_fully_linked_without_losing_citations():
+    original = (f'<a href="{URL}">Interactive Visualization: Hal:\n\nMemory Agents</a>'
+                '<div class="card-sources">Sources:<br>1. A cited paper<br>'
+                'Interactive Visualization: Hal:<br>Memory Agents<br>Keep this citation</div>')
+    fixed = rss._link_visualization_labels(original)
+    soup = BeautifulSoup(fixed, "html.parser")
+    links = soup.find_all("a", href=URL)
+    assert len(links) == 2
+    assert links[1].get_text() == "Interactive Visualization: Hal: Memory Agents"
+    assert "A cited paper" in soup.get_text()
+    assert "Keep this citation" in soup.get_text()
+    assert rss._extract_viz_links(fixed) == [("Hal: Memory Agents", URL)]
+    assert rss._link_visualization_labels(fixed) == fixed
+
+
+def test_double_escaped_duplicate_label_matches_its_known_visualization():
+    original = (f'<a href="{URL}">Interactive Visualization: Algorithm &amp; Kernel</a>'
+                '<div class="card-sources">Sources:<br>'
+                'Interactive Visualization: Algorithm &amp;amp; Kernel</div>')
+    fixed = rss._link_visualization_labels(original)
+    soup = BeautifulSoup(fixed, "html.parser")
+    links = soup.find_all("a", href=URL)
+    assert len(links) == 2
+    assert all(a.get_text() == "Interactive Visualization: Algorithm & Kernel" for a in links)
+    assert rss._link_visualization_labels(fixed) == fixed
