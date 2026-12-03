@@ -242,6 +242,7 @@ spotify:
   anchor_rss: https://anchor.fm/s/1080af308/podcast/rss
   audio_base_url: https://podcast.do-not-panic.com/episodes
   feed_file: podcasts/feed.xml
+  archive_preview_months: ["2026-11"]  # Preview the new archive layout here first.
   show:
     title: AI Post Transformers
     description: AI-generated podcast where hosts Hal Turing and Dr. Ada Shannon discuss

@@ -27,7 +27,8 @@ def get_r2_client():
     )
 
 
-def upload_file(client, local_path, r2_key, content_type=None, bucket=None):
+def upload_file(client, local_path, r2_key, content_type=None, bucket=None,
+                cache_control=None):
     """Upload a file to R2.
 
     Args:
@@ -36,6 +37,7 @@ def upload_file(client, local_path, r2_key, content_type=None, bucket=None):
         r2_key: Object key in R2 (e.g., 'episodes/my-episode.mp3').
         content_type: MIME type override.
         bucket: Bucket name (defaults to R2_BUCKET env var).
+        cache_control: Optional HTTP caching policy for this object.
 
     Returns:
         The public URL of the uploaded file.
@@ -46,6 +48,8 @@ def upload_file(client, local_path, r2_key, content_type=None, bucket=None):
     extra_args = {}
     if content_type:
         extra_args["ContentType"] = content_type
+    if cache_control:
+        extra_args["CacheControl"] = cache_control
 
     # Auto-detect content type
     if not content_type:
@@ -54,6 +58,7 @@ def upload_file(client, local_path, r2_key, content_type=None, bucket=None):
             ".mp3": "audio/mpeg",
             ".ogg": "audio/ogg",
             ".png": "image/png",
+            ".avif": "image/avif",
             ".jpg": "image/jpeg",
             ".srt": "text/plain",
             ".txt": "text/plain",

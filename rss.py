@@ -17,6 +17,12 @@ from db import get_connection, init_db, list_podcasts
 LEGACY_SLUGS_PATH = Path("/tmp/r2_legacy_slugs.json")
 
 ITUNES_NS = "http://www.itunes.com/dtds/podcast-1.0.dtd"
+ARCHIVE_IMAGE_WIDTHS = (400, 800, 1200)
+ARCHIVE_IMAGE_SIZES = (
+    "(max-width: 599px) calc(100vw - 32px), "
+    "(max-width: 1099px) calc(50vw - 36px), "
+    "(max-width: 1279px) calc(33.333vw - 32px), 395px"
+)
 
 
 def _c(code, text):
@@ -707,15 +713,117 @@ def _extract_viz_links(desc):
     return viz
 
 
-def _render_card(ep, root_prefix="", episode_url=""):
+def _archive_image_preview(ep, output_dir):
+    """Cache responsive derivatives of the original published artwork.
+
+    Content-addressed names allow immutable caching. Never enlarge a small
+    source or resize the existing thumbnail, which may only be 128px wide.
+    """
+    import hashlib
+    import urllib.request
+    from PIL import Image, ImageOps, features
+
+    image_url = ep.get("image_url")
+    if not image_url:
+        return None
+    output_dir = Path(output_dir)
+    project_dir = output_dir.parent
+    basename = Path(urllib.parse.urlparse(image_url).path).name
+    candidates = [project_dir / "generated_covers" / basename]
+    dated = re.match(r"(\d{4})-(\d{2})-", basename)
+    if dated:
+        year, month = dated.groups()
+        candidates.insert(0, project_dir / "public" / year / month / basename)
+    source = next((p for p in candidates if p.is_file()), None)
+    try:
+        if source is None:
+            cache_key = hashlib.sha256(image_url.encode()).hexdigest()
+            source = output_dir / "archive-image-cache" / cache_key
+            if not source.exists():
+                request = urllib.request.Request(
+                    image_url, headers={"User-Agent": "podcast-archive/1.0"})
+                with urllib.request.urlopen(request, timeout=20) as response:
+                    data = response.read()
+                # Validate before persisting a download as an image cache hit.
+                import io
+                with Image.open(io.BytesIO(data)) as image:
+                    image.verify()
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_bytes(data)
+
+        data = source.read_bytes()
+        digest = hashlib.sha256(b"archive-webp80-avif55-v1\0" + data).hexdigest()[:16]
+        folder = output_dir / "thumbs" / "archive"
+        folder.mkdir(parents=True, exist_ok=True)
+        formats = {"webp": {"quality": 80, "method": 6}}
+        if features.check("avif"):
+            formats["avif"] = {"quality": 55, "speed": 6, "max_threads": 2}
+        sources = {extension: [] for extension in formats}
+        with Image.open(source) as original:
+            image = ImageOps.exif_transpose(original).convert("RGB")
+            widths = sorted({min(w, image.width) for w in ARCHIVE_IMAGE_WIDTHS})
+            for width in widths:
+                height = max(1, round(image.height * width / image.width))
+                resized = None
+                for extension, options in formats.items():
+                    filename = f"{digest}-{width}w.{extension}"
+                    destination = folder / filename
+                    if not destination.exists():
+                        if resized is None:
+                            resized = image.resize(
+                                (width, height), Image.Resampling.LANCZOS)
+                        staging = destination.with_suffix(".tmp")
+                        try:
+                            resized.save(staging, format=extension.upper(), **options)
+                            staging.replace(destination)
+                        finally:
+                            staging.unlink(missing_ok=True)
+                    thumb_url = ep.get("thumb_url") or (
+                        "https://podcast.do-not-panic.com/thumbs/placeholder.webp")
+                    url = urllib.parse.urljoin(thumb_url, f"archive/{filename}")
+                    sources[extension].append((url, width))
+        return {
+            "src": sources["webp"][0][0],
+            "srcset": ", ".join(f"{url} {width}w" for url, width in sources["webp"]),
+            "avif_srcset": ", ".join(
+                f"{url} {width}w" for url, width in sources.get("avif", [])),
+            "width": image.width,
+            "height": image.height,
+        }
+    except (OSError, ValueError) as exc:
+        print(f"[Thumb] Archive preview unavailable for {basename}: {exc}",
+              file=sys.stderr)
+        return None
+
+
+def _render_card(ep, root_prefix="", episode_url="", *, preview=None, eager=False):
     """Render a single episode card HTML. root_prefix adjusts relative paths."""
     img_html = ""
     # Prefer thumbnail for card display; fall back to full image
-    card_img = ep.get("thumb_url") or ep.get("image_url", "")
+    card_img = preview["src"] if preview else (
+        ep.get("thumb_url") or ep.get("image_url", ""))
     if card_img:
+        attributes = 'alt="" loading="lazy"'
+        if preview:
+            loading = 'loading="eager" fetchpriority="high"' if eager else 'loading="lazy"'
+            attributes = (
+                f'alt="" {loading} decoding="async" '
+                f'width="{preview["width"]}" height="{preview["height"]}" '
+                f'srcset="{html.escape(preview["srcset"])}" '
+                f'sizes="{ARCHIVE_IMAGE_SIZES}"')
         img_html = (
             f'<img class="card-img" src="{html.escape(card_img)}" '
-            f'alt="" loading="lazy">')
+            f'{attributes}>')
+        if preview and preview.get("avif_srcset"):
+            img_html = (
+                f'<picture><source type="image/avif" '
+                f'srcset="{html.escape(preview["avif_srcset"])}" '
+                f'sizes="{ARCHIVE_IMAGE_SIZES}">{img_html}</picture>')
+        if preview and episode_url:
+            img_html = (
+                f'<a class="card-artwork" href="{html.escape(episode_url)}" '
+                f'aria-label="Open episode: {html.escape(ep["title"])}">'
+                f'{img_html}</a>')
     else:
         img_html = '<div class="card-img card-img-placeholder"></div>'
 
@@ -1287,7 +1395,9 @@ document.addEventListener('click', function(e) {{ if (!e.target.closest('.dd-wra
     _generate_episode_pages(episodes, show_title, feed_path.parent)
 
     # Generate per-month archive pages
-    _generate_month_pages(sorted_months, show_title, feed_path.parent)
+    _generate_month_pages(
+        sorted_months, show_title, feed_path.parent,
+        preview_months=spotify.get("archive_preview_months", []))
 
     # Generate about + sponsor pages alongside index
     generate_about(config, feed_path.parent)
@@ -1852,7 +1962,8 @@ h1 {{
           f"episode page(s)", file=sys.stderr)
 
 
-def _generate_month_pages(sorted_months, show_title, output_dir):
+def _generate_month_pages(sorted_months, show_title, output_dir, *,
+                          preview_months=()):
     """Generate per-month archive pages under YYYY/MM/index.html."""
     import calendar
 
@@ -1865,10 +1976,65 @@ def _generate_month_pages(sorted_months, show_title, output_dir):
 
     for (year, month), month_eps in sorted_months:
         label = f"{calendar.month_name[month]} {year}"
-        cards_html = "\n".join(
-            _render_card(ep, root_prefix="../../",
-                         episode_url=f"../../episodes/{ep['slug']}/")
-            for ep in month_eps)
+        enhanced = f"{year}-{month:02d}" in preview_months
+        cards = []
+        for index, ep in enumerate(month_eps):
+            preview = _archive_image_preview(ep, output_dir) if enhanced else None
+            card_ep = ep
+            if enhanced:
+                # Full descriptions and citations remain on the episode page.
+                # Keep archive hover previews small enough for a quick browse.
+                summary = ep["description"].split('<div class="card-sources">')[0]
+                summary = summary.split('<div class="card-viz-desc">')[0]
+                card_ep = dict(ep, description=html.escape(_truncate_sentence(
+                    _plain_text_description(summary), 420)))
+            cards.append(_render_card(
+                card_ep, root_prefix="../../",
+                episode_url=f"../../episodes/{ep['slug']}/",
+                preview=preview, eager=index == 0))
+        cards_html = "\n".join(cards)
+        preview_style = """
+.archive-preview .page-header,
+.archive-preview .section,
+.archive-preview .archive { max-width: 1280px; }
+.archive-preview .grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+}
+.archive-preview .card { min-width: 0; }
+.archive-preview .card-visual { border-radius: 10px 10px 0 0; }
+.archive-preview .card-artwork { display: block; width: 100%; height: 100%; }
+.archive-preview .card-artwork:focus-visible {
+  outline: 3px solid #5eeacd; outline-offset: -3px;
+}
+.archive-preview picture { display: block; width: 100%; height: 100%; }
+.archive-preview .card-img { display: block; object-fit: contain; }
+.archive-preview .card-meta { padding: 14px 16px 16px; }
+.archive-preview .card-title { font-size: 1rem; line-height: 1.4; -webkit-line-clamp: 3; }
+.archive-preview .card-date { font-size: 0.8rem; margin-top: 6px; }
+.archive-preview .card-viz { font-size: 0.8rem; margin-top: 6px; }
+.archive-preview .card:hover .card-visual,
+.archive-preview .card.active .card-visual,
+.archive-preview .card:hover .card-meta,
+.archive-preview .card.active .card-meta,
+.archive-preview .card:hover .card-img {
+  transform: none;
+}
+@media (max-width: 1099px) {
+  .archive-preview .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 599px) {
+  .archive-preview .page-header { padding: 24px 16px 8px; }
+  .archive-preview .section { padding: 16px 16px 32px; }
+  .archive-preview .archive { padding: 0 16px 24px; }
+  .archive-preview .grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .archive-preview .card-visual,
+  .archive-preview .card-img,
+  .archive-preview .card-meta { transition: none; }
+}
+""" if enhanced else ""
 
         page = f"""<!DOCTYPE html>
 <html lang="en">
@@ -2150,9 +2316,10 @@ h1 {{
   .card.active .card-body,
   .card.active:hover .card-body {{ transform: translateY(0); opacity: 1; visibility: visible; pointer-events: auto; }}
 }}
+{preview_style}
 </style>
 </head>
-<body>
+<body{ ' class="archive-preview"' if enhanced else ''}>
 
 <div class="page-header">
   <a class="back" href="../../index.html">&larr; All episodes</a>

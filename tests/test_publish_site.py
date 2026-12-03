@@ -21,6 +21,7 @@ def publisher(monkeypatch, tmp_path):
         "feed.xml", "index.html", "queue.html", "queue.xml",
         "sponsor.html", "sister-podcasts.html",
         "thumbs/new-episode.webp", "2026/10/index.html",
+        "thumbs/archive/preview-400w.webp", "thumbs/archive/preview-400w.avif",
         "episodes/new-episode/index.html", "conference/research/index.html",
     ]
     for key in keys:
@@ -40,7 +41,10 @@ def publisher(monkeypatch, tmp_path):
     def upload(client, path, key, **kwargs):
         assert Path(path).exists()
         calls.append(key)
+        upload.options[key] = kwargs
         return f"https://podcast.test/{key}"
+
+    upload.options = {}
 
     def upload_feed(path):
         assert Path(path) == feed_path
@@ -58,7 +62,8 @@ def test_publish_site_uploads_dependencies_before_listings(publisher):
 
     episode_keys = ["episodes/new-episode/index.html", "episodes/new-episode/"]
     for asset in ["images/podcast-bg.png", "thumbs/new-episode.webp",
-                  "viz/new-episode.html"]:
+                  "thumbs/archive/preview-400w.webp",
+                  "thumbs/archive/preview-400w.avif", "viz/new-episode.html"]:
         assert calls.index(asset) < min(calls.index(k) for k in episode_keys)
     for listing in ["2026/10/index.html", "conference/research/index.html",
                     "conference/research/", "index.html", "feed.xml"]:
@@ -66,8 +71,19 @@ def test_publish_site_uploads_dependencies_before_listings(publisher):
     assert calls[-2:] == ["index.html", "feed.xml"]
 
 
+def test_archive_previews_upload_with_content_type_and_immutable_cache(publisher):
+    module, calls, upload = publisher
+    module._publish_site({})
+    for extension in ("webp", "avif"):
+        options = upload.options[f"thumbs/archive/preview-400w.{extension}"]
+        assert options["content_type"] == f"image/{extension}"
+        assert options["cache_control"] == "public, max-age=31536000, immutable"
+    assert "cache_control" not in upload.options["thumbs/new-episode.webp"]
+
+
 @pytest.mark.parametrize("failed_key", [
     "thumbs/new-episode.webp", "viz/new-episode.html",
+    "thumbs/archive/preview-400w.webp", "thumbs/archive/preview-400w.avif",
     "episodes/new-episode/index.html", "episodes/new-episode/",
     "2026/10/index.html", "conference/research/index.html",
     "conference/research/",

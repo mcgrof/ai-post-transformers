@@ -507,9 +507,18 @@ def _publish_site(config):
     import glob as globmod
 
     # Upload generated thumbnails
-    for thumb in sorted(globmod.glob(os.path.join(feed_dir, "thumbs", "*.webp"))):
+    thumb_paths = []
+    for extension in ("webp", "avif"):
+        thumb_paths.extend(globmod.glob(
+            os.path.join(feed_dir, "thumbs", "**", f"*.{extension}"),
+            recursive=True))
+    for thumb in sorted(thumb_paths):
         rel = os.path.relpath(thumb, feed_dir)
-        url = upload_file(r2, thumb, rel, content_type="image/webp")
+        cache_options = {}
+        if rel.startswith("thumbs/archive/"):
+            cache_options["cache_control"] = "public, max-age=31536000, immutable"
+        content_type = "image/avif" if thumb.endswith(".avif") else "image/webp"
+        url = upload_file(r2, thumb, rel, content_type=content_type, **cache_options)
         print(f"{_c('35', '[Site]')} {_c('1', rel)}: "
               f"{_c('2', url)}", file=sys.stderr)
 
