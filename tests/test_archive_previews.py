@@ -116,7 +116,8 @@ def test_only_configured_month_uses_responsive_art_and_compact_summaries(tmp_pat
 
     assert "archive-preview" in november.body["class"]
     assert not october.body.has_attr("class")
-    images = november.select("img.card-img")
+    images = [i for i in november.select("img.card-img")
+              if not i.find_parent("noscript")]
     assert images[0]["loading"] == "eager"
     assert images[0]["fetchpriority"] == "high"
     assert images[1]["loading"] == "lazy"
@@ -124,8 +125,13 @@ def test_only_configured_month_uses_responsive_art_and_compact_summaries(tmp_pat
     for image in images:
         assert image["decoding"] == "async"
         assert image["width"] == image["height"] == "1024"
-        assert "400w" in image["srcset"] and "1024w" in image["srcset"]
+        sources = image.get("srcset", image.get("data-srcset", ""))
+        assert "400w" in sources and "1024w" in sources
         assert "599px" in image["sizes"]
+    assert images[1]["src"].startswith("data:image/")
+    assert images[1]["data-src"].endswith(".webp")
+    assert len(november.select("noscript picture img")) == 1
+    assert november.select_one("noscript picture img")["srcset"] == images[1]["data-srcset"]
     assert not october.select_one(".card-img").has_attr("srcset")
     assert november.select_one(".card-artwork")["aria-label"] == (
         'Open episode: Majority vote & "agreement"')

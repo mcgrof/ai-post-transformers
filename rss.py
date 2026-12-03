@@ -814,11 +814,27 @@ def _render_card(ep, root_prefix="", episode_url="", *, preview=None, eager=Fals
         img_html = (
             f'<img class="card-img" src="{html.escape(card_img)}" '
             f'{attributes}>')
-        if preview and preview.get("avif_srcset"):
-            img_html = (
-                f'<picture><source type="image/avif" '
-                f'srcset="{html.escape(preview["avif_srcset"])}" '
-                f'sizes="{ARCHIVE_IMAGE_SIZES}">{img_html}</picture>')
+        if preview:
+            source = ""
+            if preview.get("avif_srcset"):
+                source = (
+                    f'<source type="image/avif" '
+                    f'srcset="{html.escape(preview["avif_srcset"])}" '
+                    f'sizes="{ARCHIVE_IMAGE_SIZES}">')
+            picture = f'<picture>{source}{img_html}</picture>'
+            img_html = picture
+            if not eager:
+                # Native lazy loading fetches several rows ahead. On dense
+                # archives that can spend more bytes offscreen than onscreen.
+                placeholder = (
+                    "data:image/gif;base64,"
+                    "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+                deferred = picture.replace(
+                    '<picture>', '<picture class="deferred-picture">').replace(
+                    'srcset="', 'data-srcset="').replace(
+                    f'src="{html.escape(card_img)}"',
+                    f'src="{placeholder}" data-src="{html.escape(card_img)}"')
+                img_html = deferred + f'<noscript>{picture}</noscript>'
         if preview and episode_url:
             img_html = (
                 f'<a class="card-artwork" href="{html.escape(episode_url)}" '
@@ -2035,6 +2051,9 @@ def _generate_month_pages(sorted_months, show_title, output_dir, *,
   .archive-preview .card-meta { transition: none; }
 }
 """ if enhanced else ""
+        preview_noscript = (
+            '<noscript><style>.archive-preview .deferred-picture '
+            '{ display: none; }</style></noscript>' if enhanced else '')
 
         page = f"""<!DOCTYPE html>
 <html lang="en">
@@ -2318,6 +2337,7 @@ h1 {{
 }}
 {preview_style}
 </style>
+{preview_noscript}
 </head>
 <body{ ' class="archive-preview"' if enhanced else ''}>
 
@@ -2349,6 +2369,33 @@ h1 {{
 (function() {{
   var cards = document.querySelectorAll('.card');
   if (!cards.length) return;
+  var pendingImages = document.querySelectorAll('.archive-preview img[data-src]');
+  function loadPreview(image) {{
+    var picture = image.closest('picture');
+    if (picture) picture.querySelectorAll('source[data-srcset]').forEach(function(source) {{
+      source.srcset = source.dataset.srcset;
+      source.removeAttribute('data-srcset');
+    }});
+    if (image.dataset.srcset) {{
+      image.srcset = image.dataset.srcset;
+      image.removeAttribute('data-srcset');
+    }}
+    image.src = image.dataset.src;
+    image.removeAttribute('data-src');
+  }}
+  if ('IntersectionObserver' in window) {{
+    var imageObserver = new IntersectionObserver(function(entries) {{
+      entries.forEach(function(entry) {{
+        if (entry.isIntersecting) {{
+          loadPreview(entry.target);
+          imageObserver.unobserve(entry.target);
+        }}
+      }});
+    }}, {{ rootMargin: '96px 0px' }});
+    pendingImages.forEach(function(image) {{ imageObserver.observe(image); }});
+  }} else {{
+    pendingImages.forEach(loadPreview);
+  }}
   var lastTop = cards[cards.length - 1].getBoundingClientRect().top;
   for (var i = cards.length - 1; i >= 0; i--) {{
     if (Math.abs(cards[i].getBoundingClientRect().top - lastTop) < 5)
