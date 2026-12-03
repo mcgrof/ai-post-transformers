@@ -649,8 +649,7 @@ def _publish_episode(config, draft=None, private=False, owner=None):
 
     audio = episode.get("audio_file", "")
     if not audio or not os.path.exists(audio):
-        print(f"Audio file not found: {audio}", file=sys.stderr)
-        return
+        raise FileNotFoundError(f"Audio file not found: {audio}")
 
     image = episode.get("image_file")
     # Check for image alongside audio if not in DB
@@ -752,23 +751,15 @@ def _publish_episode(config, draft=None, private=False, owner=None):
             except shutil.SameFileError:
                 print(f"[Publish] Already at {dst}", file=sys.stderr)
 
-        # Update DB so audio/image point to public/ (needed for feed)
-        # Always update paths from drafts/ to public/ if they were copied.
-        # This is critical for preventing published episodes from showing
-        # up as drafts in the admin UI.
-        needs_db_update = False
-        new_audio = audio
+        # A draft from a previous month is copied into the publication month,
+        # which can differ from the month encoded in its original pathname.
+        new_audio = str(public_dir / os.path.basename(audio))
         new_image = image
-
-        if "/drafts/" in audio:
-            new_audio = audio.replace("/drafts/", "/public/")
-            new_image = image.replace("/drafts/", "/public/") if image and "/drafts/" in image else image
-            needs_db_update = True
-        elif Path(audio).parent != public_dir and os.path.exists(os.path.join(public_dir, os.path.basename(audio))):
-            # Audio was already in public/ but DB still references drafts
-            new_audio = os.path.join(public_dir, os.path.basename(audio))
-            if os.path.exists(new_audio):
-                needs_db_update = True
+        if image:
+            copied_image = public_dir / os.path.basename(image)
+            if copied_image.is_file():
+                new_image = str(copied_image)
+        needs_db_update = new_audio != audio or new_image != image
 
         if needs_db_update:
             conn = get_connection()
@@ -778,13 +769,13 @@ def _publish_episode(config, draft=None, private=False, owner=None):
                         (new_audio, new_image, episode.get("id")))
             conn.commit()
             conn.close()
-            print(f"[Publish] DB updated: drafts → public", file=sys.stderr)
+            print("[Publish] DB updated to published asset paths", file=sys.stderr)
 
-            # Clean up draft files (already copied to public/)
-            for src in glob.glob(f"{stem}.*"):
-                os.remove(src)
-                print(f"[Publish] Removed draft: {src}",
-                      file=sys.stderr)
+            # Keep previously published local copies when retrying publication.
+            if "/drafts/" in audio:
+                for src in glob.glob(f"{stem}.*"):
+                    os.remove(src)
+                    print(f"[Publish] Removed draft: {src}", file=sys.stderr)
 
     # Generate and upload visualization (non-fatal on failure)
     try:

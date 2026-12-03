@@ -196,3 +196,51 @@ def test_matching_episode_pages_and_aliases_are_reused(publisher, monkeypatch):
     assert "episodes/new-episode/index.html" not in calls
     assert "episodes/new-episode/" not in calls
     assert calls[-2:] == ["index.html", "feed.xml"]
+
+
+def test_old_month_draft_records_the_actual_publication_paths(publisher, monkeypatch, tmp_path):
+    import db
+    import viz_gen
+    from datetime import date
+
+    module, _, _ = publisher
+    draft = tmp_path / "drafts/2000/01/old-draft.mp3"
+    draft.parent.mkdir(parents=True)
+    draft.write_bytes(b"audio")
+    draft.with_suffix(".png").write_bytes(b"cover")
+    draft.with_suffix(".json").write_text('{"sources": []}')
+    database = tmp_path / "papers.db"
+    conn = db.get_connection(database)
+    db.init_db(conn)
+    episode_id = db.insert_podcast(conn, "Old Draft", "2000-01-01",
+        audio_file=str(draft), image_file=str(draft.with_suffix(".png")))
+    conn.close()
+    monkeypatch.setattr(module, "get_connection", lambda: db.get_connection(database))
+    monkeypatch.setattr(module, "_find_episode_by_draft", lambda d: {
+        "id": episode_id, "title": "Old Draft", "audio_file": str(draft),
+        "image_file": str(draft.with_suffix(".png"))})
+    monkeypatch.setattr(r2_upload, "publish_episode", lambda *a, **k: {})
+    monkeypatch.setattr(viz_gen, "generate_viz", lambda *a, **k: None)
+    monkeypatch.setattr(module, "_publish_site", lambda *a: None)
+    monkeypatch.delenv("AWS_ENDPOINT_URL", raising=False)
+
+    module._publish_episode({}, draft=str(draft.with_suffix("")))
+
+    conn = db.get_connection(database)
+    row = conn.execute("SELECT audio_file,image_file FROM podcasts WHERE id=?",
+                       (episode_id,)).fetchone()
+    public = tmp_path / "public" / date.today().strftime("%Y/%m")
+    assert Path(row["audio_file"]) == public / "old-draft.mp3"
+    assert Path(row["image_file"]) == public / "old-draft.png"
+    assert Path(row["audio_file"]).read_bytes() == b"audio"
+    assert Path(row["image_file"]).read_bytes() == b"cover"
+    assert not draft.exists()
+    conn.close()
+
+
+def test_missing_audio_fails_instead_of_recording_a_successful_publish(publisher, monkeypatch):
+    module, _, _ = publisher
+    monkeypatch.setattr(module, "_find_episode_by_draft", lambda d: {
+        "id": 1, "title": "Missing", "audio_file": "/nonexistent/episode.mp3"})
+    with pytest.raises(FileNotFoundError, match="Audio file not found"):
+        module._publish_episode({}, draft="missing")
