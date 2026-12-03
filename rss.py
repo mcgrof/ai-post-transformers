@@ -155,6 +155,46 @@ def _format_sources_html(sources_raw):
 
 
 
+def _link_visualization_labels(description, *, known_links=None):
+    """Make the complete visualization label clickable, including its prefix."""
+    links = known_links if known_links is not None else _extract_viz_links(description)
+    if not links:
+        return description
+    from bs4 import BeautifulSoup, NavigableString
+
+    soup = BeautifulSoup(description, "html.parser")
+    prefix = "Interactive Visualization:"
+    for anchor in soup.find_all("a", href=True):
+        previous = anchor.previous_sibling
+        if not isinstance(previous, NavigableString):
+            continue
+        match = re.search(r"Interactive Visualization:\s*$", str(previous))
+        if match:
+            previous.replace_with(str(previous)[:match.start()])
+            if not anchor.get_text(strip=True).startswith(prefix):
+                anchor.insert(0, prefix + " ")
+    # Sources normalization can leave a plain-text copy of a known label.
+    # Reuse its verified URL rather than leave that copy unclickable.
+    for title, url in links:
+        label = prefix + " " + title
+        for node in list(soup.find_all(string=True)):
+            if node.find_parent(["a", "script", "style"]) or label not in node:
+                continue
+            chunks = str(node).split(label)
+            replacement = []
+            for index, chunk in enumerate(chunks):
+                if index:
+                    anchor = soup.new_tag("a", href=url)
+                    anchor["target"] = "_blank"
+                    anchor.string = label
+                    replacement.append(anchor)
+                replacement.append(NavigableString(chunk))
+            for part in replacement:
+                node.insert_before(part)
+            node.extract()
+    return str(soup)
+
+
 def _normalize_description_html(desc_html):
     """Repair malformed stored description HTML before rendering/searching.
 
@@ -164,6 +204,7 @@ def _normalize_description_html(desc_html):
     """
     if not desc_html:
         return ""
+    visualization_links = _extract_viz_links(desc_html)
 
     def _fix_block(match):
         inner = match.group(1)
@@ -183,7 +224,17 @@ def _normalize_description_html(desc_html):
         fixed = _format_sources_html('Sources: ' + suffix_plain)
         desc_html = prefix.rstrip() + '<div class="card-sources">' + fixed + '</div>'
 
-    return desc_html
+    # Preserve a visualization URL even if a historical Sources block flattened
+    # its original anchor to text while the block was being repaired.
+    for title, url in visualization_links:
+        label = f"Interactive Visualization: {html.escape(title)}"
+        if url not in desc_html:
+            anchor = f'<a href="{html.escape(url)}">{label}</a>'
+            if label in desc_html:
+                desc_html = desc_html.replace(label, anchor)
+            else:
+                desc_html += f'<div class="card-viz-desc">{anchor}</div>'
+    return _link_visualization_labels(desc_html, known_links=visualization_links)
 
 
 
@@ -366,7 +417,7 @@ def _add_episode(channel, episode, audio_base_url):
                 if aid:
                     desc_parts.append(f"Paper: https://arxiv.org/abs/{aid}")
         description = "\n".join(desc_parts)
-    ET.SubElement(item, "description").text = description
+    ET.SubElement(item, "description").text = _link_visualization_labels(description)
 
     # GUID: use audio filename as unique identifier (elevenlabs_project_id is often generic)
     import hashlib
@@ -638,9 +689,8 @@ def _extract_episodes_from_feed(feed_path):
                 esc_url = html.escape(viz_url)
                 esc_title = html.escape(viz_title)
                 desc += (f'<div class="card-viz-desc">'
-                         f'Interactive Visualization: '
                          f'<a href="{esc_url}" target="_blank">'
-                         f'{esc_title}</a></div>')
+                         f'Interactive Visualization: {esc_title}</a></div>')
 
         if sources_html:
             desc = desc + '<div class="card-sources">' + sources_html + "</div>"
@@ -696,12 +746,26 @@ def _extract_viz_links(desc):
       New: Interactive Visualization: <a href="URL">Title</a>
       Legacy: Interactive Visualization: Title\\nURL
     """
+    if not desc or "Interactive Visualization:" not in desc:
+        return []
+    from bs4 import BeautifulSoup, NavigableString
+
     viz = []
-    # New format: anchor tag with href
-    for m in re.finditer(
-            r'Interactive Visualization:\s*<a\s+href="([^"]+)"[^>]*>'
-            r'([^<]+)</a>', desc):
-        viz.append((m.group(2).strip(), m.group(1)))
+    soup = BeautifulSoup(desc, "html.parser")
+    prefix = "Interactive Visualization:"
+    for anchor in soup.find_all("a", href=True):
+        label = anchor.get_text(" ", strip=True)
+        previous = anchor.previous_sibling
+        if label.startswith(prefix):
+            title = label[len(prefix):].strip()
+        elif isinstance(previous, NavigableString) and re.search(
+                r"Interactive Visualization:\s*$", str(previous)):
+            title = label
+        else:
+            continue
+        url = anchor["href"]
+        if title and not any(u == url for _, u in viz):
+            viz.append((title, url))
     # Legacy format: title on one line, bare URL on next
     for m in re.finditer(
             r'Interactive Visualization:\s*([^<\n]+)\n'
@@ -720,6 +784,7 @@ def _archive_image_preview(ep, output_dir):
     source or resize the existing thumbnail, which may only be 128px wide.
     """
     import hashlib
+    import urllib.error
     import urllib.request
     from PIL import Image, ImageOps, features
 
@@ -742,8 +807,22 @@ def _archive_image_preview(ep, output_dir):
             if not source.exists():
                 request = urllib.request.Request(
                     image_url, headers={"User-Agent": "podcast-archive/1.0"})
-                with urllib.request.urlopen(request, timeout=20) as response:
-                    data = response.read()
+                try:
+                    with urllib.request.urlopen(request, timeout=20) as response:
+                        data = response.read()
+                except urllib.error.HTTPError as error:
+                    if error.code != 404:
+                        raise
+                    # An old published entry can point at artwork that never
+                    # existed. Use the established title-card fallback for its
+                    # preview, without changing the episode's original assets.
+                    from local_cover import render_title_cover
+                    fallback_key = hashlib.sha256(ep["title"].encode()).hexdigest()
+                    source = output_dir / "archive-image-cache" / f"missing-{fallback_key}.png"
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    if not source.exists():
+                        render_title_cover(ep["title"], str(source))
+                    data = source.read_bytes()
                 # Validate before persisting a download as an image cache hit.
                 import io
                 with Image.open(io.BytesIO(data)) as image:
@@ -772,7 +851,11 @@ def _archive_image_preview(ep, output_dir):
                         if resized is None:
                             resized = image.resize(
                                 (width, height), Image.Resampling.LANCZOS)
-                        staging = destination.with_suffix(".tmp")
+                        import tempfile
+                        with tempfile.NamedTemporaryFile(
+                                dir=folder, prefix=f".{digest}-", suffix=".tmp",
+                                delete=False) as temporary:
+                            staging = Path(temporary.name)
                         try:
                             resized.save(staging, format=extension.upper(), **options)
                             staging.replace(destination)
@@ -789,6 +872,7 @@ def _archive_image_preview(ep, output_dir):
                 f"{url} {width}w" for url, width in sources.get("avif", [])),
             "width": image.width,
             "height": image.height,
+            "fallback": source.name.startswith("missing-"),
         }
     except (OSError, ValueError) as exc:
         print(f"[Thumb] Archive preview unavailable for {basename}: {exc}",
@@ -872,7 +956,7 @@ def _render_card(ep, root_prefix="", episode_url="", *, preview=None, eager=Fals
         for title, url in viz_links:
             parts.append(
                 f'<a class="card-viz" href="{html.escape(url)}" '
-                f'target="_blank">{html.escape(title)}</a>')
+                f'target="_blank">Interactive Visualization: {html.escape(title)}</a>')
         viz_html = "\n    ".join(parts)
 
     ep_link = f' data-href="{html.escape(episode_url)}"' if episode_url else ''
@@ -1992,7 +2076,7 @@ def _generate_month_pages(sorted_months, show_title, output_dir, *,
 
     for (year, month), month_eps in sorted_months:
         label = f"{calendar.month_name[month]} {year}"
-        enhanced = f"{year}-{month:02d}" in preview_months
+        enhanced = "*" in preview_months or f"{year}-{month:02d}" in preview_months
         cards = []
         for index, ep in enumerate(month_eps):
             preview = _archive_image_preview(ep, output_dir) if enhanced else None

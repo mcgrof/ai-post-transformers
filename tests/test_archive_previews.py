@@ -1,7 +1,7 @@
 """Archive previews use full artwork without loading full-size originals."""
 
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
@@ -104,6 +104,22 @@ def test_missing_original_preserves_existing_thumbnail(monkeypatch, tmp_path, ep
     assert not page.select_one(".card-img").has_attr("srcset")
 
 
+def test_missing_original_404_gets_a_readable_title_preview(monkeypatch, tmp_path, episode):
+    import urllib.request
+
+    episode["image_url"] = "https://podcast.test/episodes/missing.png"
+    def unavailable(*args, **kwargs):
+        raise HTTPError(episode["image_url"], 404, "missing", {}, None)
+    monkeypatch.setattr(urllib.request, "urlopen", unavailable)
+    preview = rss._archive_image_preview(episode, tmp_path / "podcasts")
+    assert preview and preview["fallback"]
+    assert preview["width"] == 1024
+    assert "400w" in preview["srcset"]
+    for path, width in derivative_paths(preview, tmp_path / "podcasts"):
+        with Image.open(path) as image:
+            image.verify()
+
+
 def test_only_configured_month_uses_responsive_art_and_compact_summaries(tmp_path, episode):
     output = tmp_path / "podcasts"
     original_description = episode["description"]
@@ -151,6 +167,31 @@ def test_missing_art_uses_placeholder(tmp_path, episode):
     page = BeautifulSoup((tmp_path / "2026/11/index.html").read_text(), "html.parser")
     assert page.select_one(".card-img-placeholder")
     assert not page.select_one('img[src=""]')
+
+
+def test_all_months_setting_includes_future_archives(tmp_path, episode):
+    months = [((2025, 8), [episode]), ((2026, 12), [episode]),
+              ((2027, 1), [episode])]
+    rss._generate_month_pages(months, "Podcast", tmp_path / "podcasts",
+                              preview_months=["*"])
+    for (year, month), _ in months:
+        page = BeautifulSoup((tmp_path / f"podcasts/{year}/{month:02d}/index.html").read_text(), "html.parser")
+        assert "archive-preview" in page.body["class"]
+        assert page.select_one(".card-img")["srcset"]
+
+
+def test_parallel_duplicate_art_produces_complete_identical_variants(tmp_path, episode):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        previews = list(pool.map(
+            lambda _: rss._archive_image_preview(episode, tmp_path / "podcasts"),
+            range(8)))
+    assert all(p == previews[0] and p is not None for p in previews)
+    for path, width in derivative_paths(previews[0], tmp_path / "podcasts"):
+        with Image.open(path) as image:
+            image.verify()
+    assert not list((tmp_path / "podcasts/thumbs/archive").glob("*.tmp"))
 
 
 def test_preview_upload_can_set_cache_headers_without_changing_other_assets(tmp_path):

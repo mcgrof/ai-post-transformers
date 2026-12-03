@@ -507,20 +507,40 @@ def _publish_site(config):
     import glob as globmod
 
     # Upload generated thumbnails
+    import hashlib
+
     thumb_paths = []
     for extension in ("webp", "avif"):
         thumb_paths.extend(globmod.glob(
             os.path.join(feed_dir, "thumbs", "**", f"*.{extension}"),
             recursive=True))
+    # Archive variants have content-addressed names. One paginated inventory
+    # avoids re-uploading the entire back catalog or issuing thousands of HEAD
+    # requests each time a single episode is published.
+    archive_objects = {}
+    if any("/thumbs/archive/" in path for path in thumb_paths):
+        for page in r2.get_paginator("list_objects_v2").paginate(
+                Bucket=os.environ.get("R2_BUCKET", "ai-post-transformers"),
+                Prefix="thumbs/archive/"):
+            archive_objects.update({obj["Key"]: obj for obj in page.get("Contents", [])})
+    reused = 0
     for thumb in sorted(thumb_paths):
         rel = os.path.relpath(thumb, feed_dir)
         cache_options = {}
         if rel.startswith("thumbs/archive/"):
+            existing = archive_objects.get(rel, {})
+            digest = hashlib.md5(Path(thumb).read_bytes(), usedforsecurity=False).hexdigest()
+            if (existing.get("ETag", "").strip('"') == digest
+                    and existing.get("Size") == os.path.getsize(thumb)):
+                reused += 1
+                continue
             cache_options["cache_control"] = "public, max-age=31536000, immutable"
         content_type = "image/avif" if thumb.endswith(".avif") else "image/webp"
         url = upload_file(r2, thumb, rel, content_type=content_type, **cache_options)
         print(f"{_c('35', '[Site]')} {_c('1', rel)}: "
               f"{_c('2', url)}", file=sys.stderr)
+    if reused:
+        print(f"[Site] Reused {reused} unchanged archive previews", file=sys.stderr)
 
     # Episode pages and listings can link to these visualizations.
     viz_dir = os.path.join(project_root, "viz")

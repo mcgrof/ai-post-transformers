@@ -35,7 +35,14 @@ def publisher(monkeypatch, tmp_path):
 
     feed_path = tmp_path / "podcasts/feed.xml"
     monkeypatch.setattr(rss, "generate_feed", lambda config: str(feed_path))
-    monkeypatch.setattr(r2_upload, "get_r2_client", lambda: object())
+    class Client:
+        def get_paginator(self, operation):
+            return self
+
+        def paginate(self, **kwargs):
+            return [{"Contents": []}]
+
+    monkeypatch.setattr(r2_upload, "get_r2_client", Client)
     calls = []
 
     def upload(client, path, key, **kwargs):
@@ -79,6 +86,34 @@ def test_archive_previews_upload_with_content_type_and_immutable_cache(publisher
         assert options["content_type"] == f"image/{extension}"
         assert options["cache_control"] == "public, max-age=31536000, immutable"
     assert "cache_control" not in upload.options["thumbs/new-episode.webp"]
+
+
+def test_publisher_reuses_matching_variants_but_repairs_changed_objects(publisher, monkeypatch):
+    import hashlib
+
+    module, calls, _ = publisher
+    digest = hashlib.md5(b"generated content", usedforsecurity=False).hexdigest()
+
+    class Client:
+        def get_paginator(self, operation):
+            assert operation == "list_objects_v2"
+            return self
+
+        def paginate(self, **kwargs):
+            assert kwargs["Prefix"] == "thumbs/archive/"
+            return [{"Contents": [
+                {"Key": "thumbs/archive/preview-400w.webp", "ETag": f'"{digest}"',
+                 "Size": len(b"generated content")},
+                {"Key": "thumbs/archive/preview-400w.avif", "ETag": '"different"',
+                 "Size": len(b"generated content")},
+            ]}]
+
+    monkeypatch.setattr(r2_upload, "get_r2_client", Client)
+    module._publish_site({})
+    assert "thumbs/archive/preview-400w.webp" not in calls
+    assert "thumbs/archive/preview-400w.avif" in calls
+    assert "thumbs/new-episode.webp" in calls
+    assert calls[-1] == "feed.xml"
 
 
 @pytest.mark.parametrize("failed_key", [

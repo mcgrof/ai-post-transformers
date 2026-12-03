@@ -6,6 +6,7 @@ CSS/JS with the podcast's dark theme and links to arXiv for all
 papers mentioned in the transcript.
 """
 
+import html
 import os
 import re
 import sys
@@ -285,12 +286,17 @@ def update_episode_viz_link(episode_id, viz_slug):
 
     desc = row["description"] or ""
     if viz_url in desc:
+        from rss import _link_visualization_labels
+        repaired = _link_visualization_labels(desc)
+        if repaired != desc:
+            update_podcast(conn, episode_id, description=repaired)
         conn.close()
         return
 
     # Build the anchor-format link using episode title
     title = row["title"] or viz_slug
-    link_text = f'Interactive Visualization: <a href="{viz_url}">{title}</a>'
+    link_text = (f'<a href="{html.escape(viz_url)}">'
+                 f'Interactive Visualization: {html.escape(title)}</a>')
     desc = desc.strip() + f"\n\n{link_text}"
     update_podcast(conn, episode_id, description=desc.strip())
     conn.close()
