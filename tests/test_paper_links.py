@@ -146,6 +146,30 @@ def test_generation_preserves_supplied_direct_links_and_unknown_reference_text(c
     assert "url" not in sources[-1]
 
 
+def test_rss_publishing_old_drafts_uses_cached_links_without_network(cache, monkeypatch):
+    import xml.etree.ElementTree as ET
+    import rss
+
+    cache.add_records([paper()])
+    monkeypatch.setattr(links, "CACHE_PATH", cache.path)
+
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("RSS rendering must stay offline")
+
+    monkeypatch.setattr(links.requests, "get", unexpected_network)
+    channel = ET.Element("channel")
+    rss._add_episode(channel, {
+        "id": 1, "title": "An old draft", "audio_file": "",
+        "description": (f"Sources: 1. Attention Is All You Need — Vaswani, 2017\n"
+                        f"{scholar('Attention Is All You Need')}\n"
+                        f"2. Unverified Work — An Author, 2026\n{scholar('Unverified Work')}")
+    }, "https://podcast.test/episodes")
+    description = channel.findtext("item/description")
+    assert "https://arxiv.org/pdf/1706.03762" in description
+    assert "Unverified Work — An Author, 2026" in description
+    assert "scholar.google.com" not in description
+
+
 def test_metadata_failure_does_not_break_generation_or_invent_links(cache, monkeypatch):
     def offline(*args, **kwargs):
         raise requests.ConnectionError("offline")

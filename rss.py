@@ -417,6 +417,12 @@ def _add_episode(channel, episode, audio_base_url):
                 if aid:
                     desc_parts.append(f"Paper: https://arxiv.org/abs/{aid}")
         description = "\n".join(desc_parts)
+    # Drafts generated before direct citation links were introduced can still
+    # reach publication later. Rendering uses only cached metadata, so it never
+    # adds network requests or reintroduces Scholar searches into the feed.
+    if "scholar.google.com" in description:
+        from paper_links import replace_scholar_links
+        description, _ = replace_scholar_links(description, unresolved="text")
     ET.SubElement(item, "description").text = _link_visualization_labels(description)
 
     # GUID: use audio filename as unique identifier (elevenlabs_project_id is often generic)
