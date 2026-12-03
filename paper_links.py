@@ -5,6 +5,7 @@ network lookups happen explicitly during generation or a repair job.
 """
 
 import html
+import fcntl
 import json
 import re
 import sqlite3
@@ -140,6 +141,18 @@ class PaperLinkCache:
                          "MAX(request_clock.last_request, excluded.last_request)",
                          (provider, time.time() + seconds))
 
+    @contextmanager
+    def request_lock(self, provider):
+        """Respect providers with a one-request concurrency limit as well."""
+        folder = self.path.with_name(self.path.name + "-locks")
+        folder.mkdir(exist_ok=True)
+        with (folder / (provider + ".lock")).open("a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+
     def match(self, title, author_hint=""):
         title = title or ""
         candidates = {}
@@ -212,6 +225,11 @@ class PaperLinkCache:
 
 
 def _metadata_get(url, params, cache, provider, interval):
+    with cache.request_lock(provider):
+        return _metadata_get_locked(url, params, cache, provider, interval)
+
+
+def _metadata_get_locked(url, params, cache, provider, interval):
     for attempt in range(3):
         cache.reserve_request(provider, interval)
         try:

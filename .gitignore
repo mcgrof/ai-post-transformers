@@ -6,6 +6,7 @@ __pycache__/
 *.db
 *.db-shm
 *.db-wal
+*.db-locks/
 papers.db
 queue/
 queue.yaml

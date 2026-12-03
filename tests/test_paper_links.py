@@ -206,3 +206,33 @@ def test_rate_limit_honors_retry_after_before_retrying(cache, monkeypatch):
     monkeypatch.setattr(links.requests, "get", lambda *a, **k: next(responses))
     assert links._metadata_get("https://example.org", {}, cache, "test", 1) is success
     assert delays == [180]
+
+
+def test_metadata_requests_share_the_providers_single_concurrency_slot(cache, monkeypatch):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    second = links.PaperLinkCache(cache.path)
+    active = 0
+    peak = 0
+    guard = threading.Lock()
+
+    def get(*args, **kwargs):
+        nonlocal active, peak
+        with guard:
+            active += 1
+            peak = max(active, peak)
+        time.sleep(0.05)
+        with guard:
+            active -= 1
+        response = Response()
+        response.content = b'{"message":{"items":[]}}'
+        return response
+
+    monkeypatch.setattr(links.requests, "get", get)
+    monkeypatch.setattr(links.PaperLinkCache, "reserve_request", lambda *a: None)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda c: links.fetch_crossref_title("A Publication Title", c),
+                      [cache, second]))
+    assert peak == 1
