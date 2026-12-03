@@ -52,6 +52,19 @@ def test_card_visualization_link_starts_at_interactive():
     assert anchor.get_text() == "Interactive Visualization: Contrastive Learning"
 
 
+def test_card_body_preserves_complete_links_for_wrapped_source_labels():
+    episode = dict(title="A podcast", date="Nov 26, 2026", image_url="",
+                   thumb_url="", audio_url="", srt_url="",
+                   viz_links=[("Algorithm & Kernel", URL)],
+                   description=('<div class="card-sources">Sources:<br>'
+                                'Interactive Visualization: Algorithm<br>'
+                                '&amp;amp; Kernel</div>'))
+    card = BeautifulSoup(rss._render_card(episode), "html.parser")
+    anchor = card.select_one(".card-sources a")
+    assert anchor["href"] == URL
+    assert anchor.get_text() == "Interactive Visualization: Algorithm & Kernel"
+
+
 def test_feed_description_uses_the_complete_link():
     channel = ET.Element("channel")
     rss._add_episode(channel, {

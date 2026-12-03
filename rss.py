@@ -1013,6 +1013,8 @@ def _render_card(ep, root_prefix="", episode_url="", *, preview=None, eager=Fals
             f'<a class="card-title-link" href="{html.escape(episode_url)}" '
             f'title="Episode page">{title_html}</a>'
         )
+    description = _link_visualization_labels(
+        ep["description"], known_links=ep.get("viz_links") or None)
     return f"""<div class="card"{ep_link}>
   <div class="card-visual">
     {img_html}
@@ -1023,7 +1025,7 @@ def _render_card(ep, root_prefix="", episode_url="", *, preview=None, eager=Fals
     {viz_html}
   </div>
   <div class="card-body">
-    <p class="card-desc">{ep["description"]}</p>
+    <p class="card-desc">{description}</p>
     {audio_html}
     <div class="card-links">{links_html}</div>
   </div>
