@@ -86,6 +86,7 @@ def test_archive_previews_upload_with_content_type_and_immutable_cache(publisher
         assert options["content_type"] == f"image/{extension}"
         assert options["cache_control"] == "public, max-age=31536000, immutable"
     assert "cache_control" not in upload.options["thumbs/new-episode.webp"]
+    assert upload.options["episodes/new-episode/index.html"]["cache_control"] == "no-cache"
 
 
 def test_publisher_reuses_matching_variants_but_repairs_changed_objects(publisher, monkeypatch):
@@ -100,7 +101,8 @@ def test_publisher_reuses_matching_variants_but_repairs_changed_objects(publishe
             return self
 
         def paginate(self, **kwargs):
-            assert kwargs["Prefix"] == "thumbs/archive/"
+            if kwargs["Prefix"] != "thumbs/":
+                return [{"Contents": []}]
             return [{"Contents": [
                 {"Key": "thumbs/archive/preview-400w.webp", "ETag": f'"{digest}"',
                  "Size": len(b"generated content")},
@@ -168,3 +170,29 @@ def test_episode_publish_does_not_upload_feed_before_site(
     with pytest.raises(RuntimeError, match="page upload failed"):
         module._publish_episode({}, draft=str(audio.with_suffix("")))
     assert "feed.xml" not in calls
+
+
+def test_matching_episode_pages_and_aliases_are_reused(publisher, monkeypatch):
+    import hashlib
+
+    module, calls, _ = publisher
+    digest = hashlib.md5(b"generated content", usedforsecurity=False).hexdigest()
+
+    class Client:
+        def get_paginator(self, operation):
+            return self
+
+        def paginate(self, **kwargs):
+            assert not kwargs["Prefix"].startswith("private")
+            if kwargs["Prefix"] != "episodes/":
+                return [{"Contents": []}]
+            return [{"Contents": [
+                {"Key": key, "ETag": f'"{digest}"', "Size": len(b"generated content")}
+                for key in ["episodes/new-episode/index.html", "episodes/new-episode/"]
+            ]}]
+
+    monkeypatch.setattr(r2_upload, "get_r2_client", Client)
+    module._publish_site({})
+    assert "episodes/new-episode/index.html" not in calls
+    assert "episodes/new-episode/" not in calls
+    assert calls[-2:] == ["index.html", "feed.xml"]

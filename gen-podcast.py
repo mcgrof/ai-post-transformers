@@ -467,6 +467,7 @@ def _publish_site(config):
     """Upload page dependencies before the listings and feed linking to them."""
     from r2_upload import get_r2_client, upload_file, upload_feed
     from rss import generate_feed
+    import hashlib
     import os
 
     feed_path = generate_feed(config)
@@ -474,6 +475,30 @@ def _publish_site(config):
     r2 = get_r2_client()
     feed_dir = os.path.dirname(feed_path)
     project_root = os.path.dirname(os.path.abspath(__file__))
+
+    # Inventory only public site prefixes. Reuse matching dependencies instead
+    # of serially uploading the entire catalog for every new episode.
+    existing_objects = {}
+    for prefix in ("images/", "thumbs/", "viz/", "episodes/", "conference/"):
+        for page in r2.get_paginator("list_objects_v2").paginate(
+                Bucket=os.environ.get("R2_BUCKET", "ai-post-transformers"),
+                Prefix=prefix):
+            existing_objects.update({obj["Key"]: obj for obj in page.get("Contents", [])})
+    reused = 0
+
+    def upload_site_file(client, path, key, **options):
+        nonlocal reused
+        existing = existing_objects.get(key, {})
+        if existing.get("Size") == os.path.getsize(path):
+            digest = hashlib.md5(Path(path).read_bytes(), usedforsecurity=False).hexdigest()
+            if existing.get("ETag", "").strip('"') == digest:
+                reused += 1
+                base_url = os.environ.get(
+                    "PODCAST_BASE_URL", "https://podcast.do-not-panic.com")
+                return base_url.rstrip("/") + "/" + key
+        if options.get("content_type", "").startswith("text/html"):
+            options.setdefault("cache_control", "no-cache")
+        return upload_file(client, path, key, **options)
 
     static_files = [
         ("images/podcast-bg.png",     "images/podcast-bg.png",     "image/png"),
@@ -492,14 +517,14 @@ def _publish_site(config):
         if not os.path.exists(local_path):
             local_path = os.path.join(project_root, local_name)
         if os.path.exists(local_path):
-            url = upload_file(r2, local_path, r2_key, content_type=ctype)
+            url = upload_site_file(r2, local_path, r2_key, content_type=ctype)
             print(f"{_c('35', '[Site]')} {_c('1', r2_key)}: "
                   f"{_c('2', url)}", file=sys.stderr)
 
     # Upload GitHub icon if present
     gh_icon = os.path.join(project_root, "images", "github.png")
     if os.path.exists(gh_icon):
-        url = upload_file(r2, gh_icon, "images/github.png",
+        url = upload_site_file(r2, gh_icon, "images/github.png",
                           content_type="image/png")
         print(f"{_c('35', '[Site]')} {_c('1', 'images/github.png')}: "
               f"{_c('2', url)}", file=sys.stderr)
@@ -507,47 +532,27 @@ def _publish_site(config):
     import glob as globmod
 
     # Upload generated thumbnails
-    import hashlib
-
     thumb_paths = []
     for extension in ("webp", "avif"):
         thumb_paths.extend(globmod.glob(
             os.path.join(feed_dir, "thumbs", "**", f"*.{extension}"),
             recursive=True))
-    # Archive variants have content-addressed names. One paginated inventory
-    # avoids re-uploading the entire back catalog or issuing thousands of HEAD
-    # requests each time a single episode is published.
-    archive_objects = {}
-    if any("/thumbs/archive/" in path for path in thumb_paths):
-        for page in r2.get_paginator("list_objects_v2").paginate(
-                Bucket=os.environ.get("R2_BUCKET", "ai-post-transformers"),
-                Prefix="thumbs/archive/"):
-            archive_objects.update({obj["Key"]: obj for obj in page.get("Contents", [])})
-    reused = 0
     for thumb in sorted(thumb_paths):
         rel = os.path.relpath(thumb, feed_dir)
         cache_options = {}
         if rel.startswith("thumbs/archive/"):
-            existing = archive_objects.get(rel, {})
-            digest = hashlib.md5(Path(thumb).read_bytes(), usedforsecurity=False).hexdigest()
-            if (existing.get("ETag", "").strip('"') == digest
-                    and existing.get("Size") == os.path.getsize(thumb)):
-                reused += 1
-                continue
             cache_options["cache_control"] = "public, max-age=31536000, immutable"
         content_type = "image/avif" if thumb.endswith(".avif") else "image/webp"
-        url = upload_file(r2, thumb, rel, content_type=content_type, **cache_options)
+        url = upload_site_file(r2, thumb, rel, content_type=content_type, **cache_options)
         print(f"{_c('35', '[Site]')} {_c('1', rel)}: "
               f"{_c('2', url)}", file=sys.stderr)
-    if reused:
-        print(f"[Site] Reused {reused} unchanged archive previews", file=sys.stderr)
 
     # Episode pages and listings can link to these visualizations.
     viz_dir = os.path.join(project_root, "viz")
     if os.path.isdir(viz_dir):
         for viz_file in sorted(globmod.glob(os.path.join(viz_dir, "*.html"))):
             r2_key = f"viz/{os.path.basename(viz_file)}"
-            url = upload_file(r2, viz_file, r2_key,
+            url = upload_site_file(r2, viz_file, r2_key,
                               content_type="text/html")
             print(f"{_c('35', '[Site]')} {_c('1', r2_key)}: "
                   f"{_c('2', url)}", file=sys.stderr)
@@ -561,11 +566,11 @@ def _publish_site(config):
     for ep_page in ep_pages:
         rel = os.path.relpath(ep_page, feed_dir)
         slug_dir = os.path.dirname(rel)  # episodes/{slug}
-        upload_file(r2, ep_page, rel, content_type="text/html")
+        upload_site_file(r2, ep_page, rel, content_type="text/html")
         # Also upload as episodes/{slug}/ so bare URL works
-        upload_file(r2, ep_page, slug_dir + "/",
+        upload_site_file(r2, ep_page, slug_dir + "/",
                     content_type="text/html")
-    print(f"{_c('35', '[Site]')} {len(ep_pages)} episode pages uploaded",
+    print(f"{_c('35', '[Site]')} {len(ep_pages)} episode pages ready",
           file=sys.stderr)
 
     # Archive listings must not advertise episode pages before they exist.
@@ -573,7 +578,7 @@ def _publish_site(config):
             os.path.join(feed_dir, "[0-9][0-9][0-9][0-9]",
                          "[0-9][0-9]", "index.html"))):
         rel = os.path.relpath(archive_page, feed_dir)
-        url = upload_file(r2, archive_page, rel, content_type="text/html")
+        url = upload_site_file(r2, archive_page, rel, content_type="text/html")
         print(f"{_c('35', '[Site]')} {_c('1', rel)}: "
               f"{_c('2', url)}", file=sys.stderr)
 
@@ -585,10 +590,10 @@ def _publish_site(config):
     for conf_page in conf_pages:
         rel = os.path.relpath(conf_page, feed_dir)
         conf_dir = os.path.dirname(rel)
-        upload_file(r2, conf_page, rel, content_type="text/html")
-        upload_file(r2, conf_page, conf_dir + "/",
+        upload_site_file(r2, conf_page, rel, content_type="text/html")
+        upload_site_file(r2, conf_page, conf_dir + "/",
                     content_type="text/html")
-    print(f"{_c('35', '[Site]')} {len(conf_pages)} conference pages uploaded",
+    print(f"{_c('35', '[Site]')} {len(conf_pages)} conference pages ready",
           file=sys.stderr)
 
     # Keep the old homepage/feed live until all linked pages are uploaded.
@@ -605,9 +610,12 @@ def _publish_site(config):
         if not os.path.exists(local_path):
             local_path = os.path.join(project_root, local_name)
         if os.path.exists(local_path):
-            url = upload_file(r2, local_path, r2_key, content_type=ctype)
+            url = upload_site_file(r2, local_path, r2_key, content_type=ctype)
             print(f"{_c('35', '[Site]')} {_c('1', r2_key)}: "
                   f"{_c('2', url)}", file=sys.stderr)
+
+    if reused:
+        print(f"[Site] Reused {reused} unchanged site dependencies", file=sys.stderr)
 
     feed_url = upload_feed(feed_path)
     print(f"{_c('35', '[Site]')} Feed: {_c('2', feed_url)}",
