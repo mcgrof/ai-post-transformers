@@ -1428,7 +1428,8 @@ Last lines so far (each line is prefixed with its speaker label):
 
 CLOSING REQUIREMENTS:
 - The host who normally closes the show (Hal) delivers the wrap-up: one
-  or two sentences with the single key takeaway, then a simple, warm
+  or two sentences with the single key takeaway (an idea, not a
+  figure), then a simple, warm
   farewell thanking the audience and the co-host. Use the SAME speaker
   label ("A" or "B") that Hal already has in the lines above — do not
   swap the voices.
@@ -1510,6 +1511,128 @@ _BENCHMARK_NARRATION_RULES = """BENCHMARK NARRATION — WRITE FOR THE EAR:
 - The listener should remember the finding and its limit without taking notes.
   Leave the full table in the paper; do not promise unprovided show notes.
 """
+
+
+# Benchmark rules govern result tables; this governs every other figure.
+# Published episodes averaged ~32 digit tokens per 1000 words (peak 62),
+# mostly setup trivia, spec sheets, model version strings, citation lists,
+# and spoken arithmetic audits -- numbers nobody remembers an hour later.
+_NUMBER_DISCIPLINE_RULES = """NUMBERS — SAY FEW, MAKE THEM STICK:
+- The listener should leave with the episode's core ideas, not a spreadsheet.
+  Every idea must be explainable without a number. A figure earns airtime only
+  if it is the hinge of a core idea, would change a practitioner's decision,
+  or is surprising enough that a listener would repeat it to a friend.
+- Stay within the episode bible's number_budget. Any other quantity is spoken
+  qualitatively ("a few runs", "a small board", "roughly the same size",
+  "most of the experts") or omitted. When in doubt, cut the number, keep the point.
+- Describe experimental setup by what it controls for, not its parameters:
+  "they repeated runs and let the board cool between them" — not run counts,
+  seconds, token lengths, flags, thread counts, or sampling rates.
+- Name systems and models by short, speakable names ("OLMoE", "a one-billion
+  dense Llama"), never full version strings, quantization codes, or file sizes
+  unless that exact detail is the point.
+- Never stack numbers: at most one figure per sentence and one or two per turn.
+  Never chain several citations or several models into one recited list;
+  pick the one that matters and say why.
+- If the paper's own numbers do not add up, say the conclusion once in plain
+  words ("their energy figure doesn't square with their own power and speed
+  readings") instead of performing the arithmetic aloud.
+- Prefer contrast, ratio, or human-scale framing ("about half", "one token in
+  three lost", "fills the whole board") over raw values. A raw value said once
+  should be one the listener can picture.
+"""
+
+# Digit runs, with joined identifiers (OLMoE-1B-7B-0924, Q4_K_M) as one token.
+_NUMERIC_TOKEN_RE = re.compile(r"[A-Za-z_\-]*\d[\w.,\-]*")
+
+
+def _numeric_density(script):
+    """Numeric tokens per 1000 spoken words (0.0 for an empty script)."""
+    text = " ".join(s.get("text", "") for s in script)
+    words = len(text.split())
+    if not words:
+        return 0.0
+    return 1000.0 * len(_NUMERIC_TOKEN_RE.findall(text)) / words
+
+
+def _segment_numbers(text):
+    return len(_NUMERIC_TOKEN_RE.findall(text))
+
+
+def _prune_numbers(backend, model, script, bible_text, max_density):
+    """Rewrite the most number-dense turns until density <= max_density.
+
+    Only turns containing figures are sent, indexed, and only their text is
+    replaced, so speakers, order, interrupt flags, and segment count are
+    untouched -- a truncated reply cannot drop the rest of the episode.
+    Returns the (possibly) revised script.
+    """
+    before = _numeric_density(script)
+    if before <= max_density:
+        return script
+    ranked = sorted(
+        (i for i, s in enumerate(script) if _segment_numbers(s.get("text", ""))),
+        key=lambda i: -_segment_numbers(script[i]["text"]))
+    # Rewrite the densest turns that, together, hold most of the excess.
+    total_words = sum(len(s.get("text", "").split()) for s in script)
+    excess = (before - max_density) * total_words / 1000.0
+    chosen, removed_est = [], 0.0
+    for i in ranked:
+        chosen.append(i)
+        removed_est += _segment_numbers(script[i]["text"]) * 0.6
+        if removed_est >= excess * 1.3:
+            break
+    chosen.sort()
+    turns = "\n".join(f'{i}. {script[i]["speaker"]}: {script[i]["text"]}'
+                      for i in chosen)
+    prompt = f"""You are editing a two-host podcast script for the ear. The turns
+below say too many numbers; listeners forget them and lose the idea.
+
+{_NUMBER_DISCIPLINE_RULES}
+
+Rewrite EACH turn so it keeps its point, its speaker's voice, any question it asks,
+and every caveat that changes a conclusion, but drops numbers outside the episode
+bible's number_budget. Do not add facts. Do not shorten a turn by more than
+about a third. Keep the turn's first and last sentence roughly in place so the
+neighbouring turns still connect.
+
+EPISODE BIBLE (core_insights and number_budget are the authority):
+{bible_text}
+
+Output ONLY a JSON object mapping each turn index (as a string) to its new text:
+{{"12": "...", "17": "..."}}
+
+TURNS:
+{turns}"""
+    try:
+        raw = llm_call(backend, model, prompt, temperature=0.3, max_tokens=12000)
+    except Exception as e:
+        print(f"[Podcast]   Number pruning failed ({e}); keeping script",
+              file=sys.stderr)
+        return script
+    if not isinstance(raw, dict):
+        print("[Podcast]   Number pruning returned no mapping; keeping script",
+              file=sys.stderr)
+        return script
+    revised = [dict(s) for s in script]
+    for key, new_text in raw.items():
+        try:
+            i = int(key)
+        except (TypeError, ValueError):
+            continue
+        if i not in chosen or not isinstance(new_text, str):
+            continue
+        old = revised[i]["text"]
+        new_text = new_text.strip()
+        # Reject collapsed or truncated rewrites of a single turn.
+        if (len(new_text.split()) < 0.5 * len(old.split())
+                or not new_text.endswith(_TERMINAL_PUNCT)):
+            continue
+        revised[i]["text"] = new_text
+    after = _numeric_density(revised)
+    print(f"[Podcast]   Number pruning: {before:.1f} -> {after:.1f} "
+          f"numbers/1k words over {len(chosen)} turns", file=sys.stderr)
+    return revised if after < before else script
 
 
 def _limit_interrupts(script, limit):
@@ -1930,6 +2053,8 @@ Do NOT pad. If you've covered the material, stop. Shorter is better than repetit
 
 {_BENCHMARK_NARRATION_RULES}
 
+{_NUMBER_DISCIPLINE_RULES}
+
 IMPORTANT — SEAMLESS TRANSITIONS: This is ONE continuous conversation. Do NOT include
 any "welcome back", "in this segment", "moving on to part two", or any language that
 suggests a break or section change. The listener hears this as one unbroken audio stream.
@@ -2006,6 +2131,8 @@ Additional references: {extra_refs_text[:1000]}
 
 {_BENCHMARK_NARRATION_RULES}
 
+{_NUMBER_DISCIPLINE_RULES}
+
 Plan a small set of benchmark takeaways, usually one to three per paper, selected
 for the episode's argument rather than table order. Include a material counterexample
 or regression if present. Assign each takeaway to one part so later parts do not
@@ -2013,10 +2140,24 @@ repeat the scores. Keep exact evidence in the plan for verification; the spoken
 version should carry the meaning. If the source has no benchmarks, use an empty
 benchmark_takeaways array. Do not invent results to fill it.
 
+Plan the ideas before the evidence. core_insights are what the episode is FOR:
+mechanisms, surprises, design lessons, and the boundary of each claim, phrased so
+they survive without any figure. number_budget lists every figure the hosts may
+say aloud; every other quantity (setup parameters, model sizes, file sizes, run
+counts, secondary results, derived arithmetic) is spoken qualitatively or left
+in the paper. Exact values stay in source_evidence for verification only.
+
 Output as JSON:
 {{
   "paper_citation": "Title, first author et al., institution(s), year when known — say ONLY in Part 1. NEVER list all authors.",
   "core_research_question": "One sentence — state ONLY in Part 1",
+  "core_insights": [
+    {{"idea": "2-4 ideas a listener should still be able to explain a week later, each stated WITHOUT numbers", "explain_in_part": 1,
+      "intuition": "the concrete picture, example, or causal chain that makes it stick"}}
+  ],
+  "number_budget": [
+    {{"figure": "at most ~6 figures for the WHOLE episode, as they will be spoken", "serves_idea": "which core insight it anchors", "part": 2}}
+  ],
   "key_definitions": [
     {{"term": "...", "define_in_part": 1, "brief": "..."}}
   ],
@@ -2408,12 +2549,18 @@ RULES:
    necessary attribution and every qualification that changes the conclusion.
 10. Rewrite forced cut-ins and staged arguments as ordinary exchanges. Removing
     an interrupt flag alone does not fix repetitive "wait, wait" dialogue.
+11. CUT NUMBERS outside the bible's number_budget: setup parameters, spec sheets,
+    version strings, citation lists, secondary results, and spoken arithmetic.
+    Replace each with the qualitative point it supported. Make sure every
+    core_insight is actually explained in plain words somewhere.
 
 {_DIALOGUE_QUALITY_RULES}
 
 {dynamics_text}
 
 {_BENCHMARK_NARRATION_RULES}
+
+{_NUMBER_DISCIPLINE_RULES}
 
 EPISODE BIBLE (evidence for checking existing claims, not a list to read aloud):
 {bible_text}
@@ -2458,6 +2605,14 @@ FULL TRANSCRIPT:
             print("[Podcast]   Editorial pass returned invalid result, using original", file=sys.stderr)
     except Exception as e:
         print(f"[Podcast]   Editorial pass failed ({e}), using original script", file=sys.stderr)
+
+    # NUMBER BUDGET: the editor routinely leaves spec-sheet figures in place;
+    # measure and send only the densest turns back for a targeted rewrite.
+    max_density = float(podcast_config.get("max_numbers_per_kword", 12))
+    all_scripts = _prune_numbers(backend, model, all_scripts, bible_text,
+                                 max_density)
+    print(f"[Podcast]   Numeric density: {_numeric_density(all_scripts):.1f}"
+          f"/1k words (budget {max_density:g})", file=sys.stderr)
 
     script = all_scripts
 
@@ -2571,7 +2726,9 @@ def create_podcast(text, config, covered_topics=None, opening_reason=None):
         covered_topics: Set of previously covered topics
         opening_reason: Opening phrase to use (e.g., "This really caught my attention")
 
-    Returns (tmpdir, list_file, segment_files, sources, topic_names, opening_reason_used).
+    Returns (tmpdir, list_file, segment_files, sources, topic_names,
+    script, opening_reason_used, quiz); quiz is None unless
+    podcast.quiz.enabled (default true) and quiz generation succeeded.
     """
     import subprocess
     import tempfile
@@ -2596,6 +2753,17 @@ def create_podcast(text, config, covered_topics=None, opening_reason=None):
     script, sources, topic_names, opening_reason_used = generate_podcast_script(
         text, config, covered_topics, opening_reason=opening_reason
     )
+
+    # Comprehension quiz: rewrites only the closing lines so the hosts
+    # pose questions with pauses; the intro and hosts are untouched.
+    quiz = None
+    quiz_config = podcast_config.get("quiz", {}) or {}
+    if quiz_config.get("enabled", True):
+        from quiz import DEFAULT_POINTER, generate_quiz
+        print("[Podcast] Generating comprehension quiz...", file=sys.stderr)
+        quiz, script = generate_quiz(
+            get_llm_backend(config), podcast_config.get("llm_model", "sonnet"),
+            script, text, pointer=quiz_config.get("pointer", DEFAULT_POINTER))
 
     # Count interrupts
     interrupt_segs = sum(1 for s in script if s.get("interrupt"))
@@ -2668,6 +2836,8 @@ def create_podcast(text, config, covered_topics=None, opening_reason=None):
         print(f"[Podcast] TTS segment {i+1}/{len(script)} ({seg['speaker']})"
               f"{'[INT]' if seg.get('interrupt') else ''}...", file=sys.stderr)
         tts_segment(seg["text"], voice, seg_path)
+        if seg.get("pause_after"):
+            _pad_silence(seg_path, seg["pause_after"])
         segment_files.append(seg_path)
         time.sleep(0.3)  # Rate limit courtesy
 
@@ -2725,7 +2895,21 @@ def create_podcast(text, config, covered_topics=None, opening_reason=None):
         for sf in final_segment_files:
             f.write(f"file '{sf}'\n")
 
-    return tmpdir, list_file, segment_files, sources, topic_names, script, opening_reason_used
+    return (tmpdir, list_file, segment_files, sources, topic_names, script,
+            opening_reason_used, quiz)
+
+
+def _pad_silence(path, seconds):
+    """Append seconds of silence to an mp3 in place (SRT stays aligned)."""
+    import subprocess
+    padded = path + ".pad.mp3"
+    result = subprocess.run(
+        ["ffmpeg", "-y", "-i", path, "-af", f"apad=pad_dur={float(seconds)}",
+         "-c:a", "libmp3lame", "-q:a", "2", padded],
+        capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"ffmpeg pad failed: {result.stderr[:200]}")
+    os.replace(padded, path)
 
 
 def _get_segment_duration(filepath):

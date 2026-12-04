@@ -61,7 +61,7 @@ def _rename_episode_files(old_audio, new_stem):
     old_stem = old_path.stem
 
     renamed = []
-    for ext in [".mp3", ".txt", ".srt", ".json", ".png"]:
+    for ext in [".mp3", ".txt", ".srt", ".json", ".quiz.json", ".png"]:
         old_file = output_dir / f"{old_stem}{ext}"
         new_file = output_dir / f"{new_stem}{ext}"
         if old_file.exists():
@@ -560,7 +560,8 @@ def generate_podcast(config, arxiv_id=None):
     print(f"[Podcast] Opening reason: {opening_reason}", file=sys.stderr)
 
     # Create podcast via ElevenLabs TTS (multi-pass pipeline)
-    tmpdir, list_file, segments, sources, topic_names, script, opening_reason_used = create_podcast(
+    (tmpdir, list_file, segments, sources, topic_names, script,
+     opening_reason_used, quiz) = create_podcast(
         text, config, covered_topics, opening_reason=opening_reason
     )
     try:
@@ -576,6 +577,10 @@ def generate_podcast(config, arxiv_id=None):
         srt_file = audio_file.with_suffix(".srt")
         save_transcript(script, str(transcript_file), host_names)
         generate_srt(script, segments, str(srt_file), host_names=host_names)
+        if quiz:
+            from quiz import quiz_payload
+            audio_file.with_suffix(".quiz.json").write_text(
+                json.dumps(quiz_payload(quiz), indent=1))
 
         # Persist verified direct links with the script metadata as well.
         sources = resolve_reference_urls(sources, online=True)
@@ -917,7 +922,8 @@ def generate_podcast_from_urls(urls, config, goal=None, description_guidance=Non
     print(f"[Podcast] Opening reason: {opening_reason}", file=sys.stderr)
 
     # Create podcast via ElevenLabs (multi-pass pipeline)
-    tmpdir, list_file, segments, sources, topic_names, script, opening_reason_used = create_podcast(
+    (tmpdir, list_file, segments, sources, topic_names, script,
+     opening_reason_used, quiz) = create_podcast(
         source_text, config, covered_topics, opening_reason=opening_reason
     )
     try:
@@ -947,6 +953,10 @@ def generate_podcast_from_urls(urls, config, goal=None, description_guidance=Non
         srt_file = audio_file.with_suffix(".srt")
         save_transcript(script, str(transcript_file), host_names)
         generate_srt(script, segments, str(srt_file), host_names=host_names)
+        if quiz:
+            from quiz import quiz_payload
+            audio_file.with_suffix(".quiz.json").write_text(
+                json.dumps(quiz_payload(quiz), indent=1))
 
         # Persist verified direct links with the script metadata as well.
         sources = resolve_reference_urls(sources, online=True)
