@@ -2649,7 +2649,9 @@ def create_podcast(text, config, covered_topics=None, opening_reason=None):
         covered_topics: Set of previously covered topics
         opening_reason: Opening phrase to use (e.g., "This really caught my attention")
 
-    Returns (tmpdir, list_file, segment_files, sources, topic_names, opening_reason_used).
+    Returns (tmpdir, list_file, segment_files, sources, topic_names,
+    script, opening_reason_used, quiz); quiz is None unless
+    podcast.quiz.enabled and quiz generation succeeded.
     """
     import subprocess
     import tempfile
@@ -2674,6 +2676,17 @@ def create_podcast(text, config, covered_topics=None, opening_reason=None):
     script, sources, topic_names, opening_reason_used = generate_podcast_script(
         text, config, covered_topics, opening_reason=opening_reason
     )
+
+    # Comprehension quiz: rewrites only the closing lines so the hosts
+    # pose questions with pauses; the intro and hosts are untouched.
+    quiz = None
+    quiz_config = podcast_config.get("quiz", {}) or {}
+    if quiz_config.get("enabled", False):
+        from quiz import DEFAULT_POINTER, generate_quiz
+        print("[Podcast] Generating comprehension quiz...", file=sys.stderr)
+        quiz, script = generate_quiz(
+            get_llm_backend(config), podcast_config.get("llm_model", "sonnet"),
+            script, text, pointer=quiz_config.get("pointer", DEFAULT_POINTER))
 
     # Count interrupts
     interrupt_segs = sum(1 for s in script if s.get("interrupt"))
@@ -2746,6 +2759,8 @@ def create_podcast(text, config, covered_topics=None, opening_reason=None):
         print(f"[Podcast] TTS segment {i+1}/{len(script)} ({seg['speaker']})"
               f"{'[INT]' if seg.get('interrupt') else ''}...", file=sys.stderr)
         tts_segment(seg["text"], voice, seg_path)
+        if seg.get("pause_after"):
+            _pad_silence(seg_path, seg["pause_after"])
         segment_files.append(seg_path)
         time.sleep(0.3)  # Rate limit courtesy
 
@@ -2803,7 +2818,21 @@ def create_podcast(text, config, covered_topics=None, opening_reason=None):
         for sf in final_segment_files:
             f.write(f"file '{sf}'\n")
 
-    return tmpdir, list_file, segment_files, sources, topic_names, script, opening_reason_used
+    return (tmpdir, list_file, segment_files, sources, topic_names, script,
+            opening_reason_used, quiz)
+
+
+def _pad_silence(path, seconds):
+    """Append seconds of silence to an mp3 in place (SRT stays aligned)."""
+    import subprocess
+    padded = path + ".pad.mp3"
+    result = subprocess.run(
+        ["ffmpeg", "-y", "-i", path, "-af", f"apad=pad_dur={float(seconds)}",
+         "-c:a", "libmp3lame", "-q:a", "2", padded],
+        capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"ffmpeg pad failed: {result.stderr[:200]}")
+    os.replace(padded, path)
 
 
 def _get_segment_duration(filepath):

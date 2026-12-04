@@ -113,6 +113,13 @@ podcast:
   # Digit tokens per 1000 spoken words before the number-pruning pass
   # rewrites the densest turns (published episodes averaged ~32).
   max_numbers_per_kword: 12
+  # End-of-episode comprehension quiz (quiz.py). When enabled, the closing
+  # lines are rewritten so the hosts pose three questions with pauses, and
+  # <episode>.quiz.json (published next to the MP3) drives a gradeable
+  # quiz on the episode page. pointer is spoken: where listeners find it.
+  quiz:
+    enabled: false
+    pointer: the quiz on this episode's page at podcast dot do-not-panic dot com
   min_minutes: 12
   max_minutes: 17
   multi_paper_minutes: 22
