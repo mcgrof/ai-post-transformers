@@ -134,3 +134,19 @@ def test_quiz_section_loads_url_and_starts_hidden():
     assert 'id="quiz" class="qz-hidden"' in html
     assert "\x08" not in html
     assert qz.quiz_section_html("</script>").count("</script>") == 1
+
+
+
+def test_publish_episode_uploads_quiz_sidecar(monkeypatch, tmp_path):
+    import r2_upload
+    audio = tmp_path / "2026-12-01-ep-abc123.mp3"
+    audio.write_bytes(b"\0")
+    (tmp_path / "2026-12-01-ep-abc123.quiz.json").write_text("{}")
+    keys = []
+    monkeypatch.setattr(r2_upload, "get_r2_client", lambda: None)
+    monkeypatch.setattr(r2_upload, "upload_file",
+                        lambda _c, path, key, **k: keys.append(key) or key)
+    urls = r2_upload.publish_episode(str(audio))
+    assert urls["quiz"].endswith("2026-12-01-ep-abc123.quiz.json")
+    assert len(keys) == 2
+

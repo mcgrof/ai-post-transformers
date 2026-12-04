@@ -128,6 +128,15 @@ def publish_episode(audio_file, image_file=None, srt_file=None,
             bucket=bucket_override,
         )
 
+    # Upload the comprehension quiz the episode page loads, if generated
+    quiz_file = os.path.splitext(audio_file)[0] + ".quiz.json"
+    if os.path.exists(quiz_file):
+        urls["quiz"] = upload_file(
+            client, quiz_file,
+            f"{prefix}/{os.path.basename(quiz_file)}",
+            bucket=bucket_override,
+        )
+
     return urls
 
 
