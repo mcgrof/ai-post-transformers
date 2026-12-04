@@ -460,7 +460,7 @@ def quiz_section_html(quiz_url):
     it is safe on every page, including legacy episodes.
     """
     url = json.dumps(quiz_url).replace("</", "<\\/")
-    return f"""<section id="quiz" class="qz-hidden">
+    return f"""<section id="quiz" hidden>
 <style>{QUIZ_CSS}</style>
 <h2>Comprehension quiz</h2>
 <p class="qz-note">Each idea has three questions: easier, core, and harder.
@@ -474,7 +474,7 @@ it), or check yourself against the key points.</p>
 fetch({url}).then(r => r.ok ? r.json() : null).then(q => {{
   if (!q || !q.ideas) return;
   renderQuiz(q, document.getElementById('quiz-root'));
-  document.getElementById('quiz').classList.remove('qz-hidden');
+  document.getElementById('quiz').hidden = false;
   if (location.hash === '#quiz') document.getElementById('quiz').scrollIntoView();
 }}).catch(() => {{}});
 </script>"""

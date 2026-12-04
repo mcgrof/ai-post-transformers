@@ -1,6 +1,9 @@
 import json
+import shutil
+import subprocess
 
 import pytest
+from bs4 import BeautifulSoup
 
 import quiz as qz
 
@@ -208,7 +211,7 @@ def test_quiz_payload_carries_prompts_per_level():
 def test_quiz_section_loads_url_and_starts_hidden():
     html = qz.quiz_section_html("https://x/episodes/a.quiz.json")
     assert 'fetch("https://x/episodes/a.quiz.json")' in html
-    assert 'id="quiz" class="qz-hidden"' in html
+    assert BeautifulSoup(html, "html.parser").select_one("#quiz").has_attr("hidden")
     assert "\x08" not in html
     assert qz.quiz_section_html("</script>").count("</script>") == 1
 
@@ -224,6 +227,49 @@ def test_episode_page_has_quiz_only_for_mp3(tmp_path):
     old = (tmp_path / "episodes" / "old" / "index.html").read_text()
     assert 'fetch("https://h/episodes/new-abc.quiz.json")' in new
     assert "renderQuiz" not in old
+
+
+@pytest.mark.parametrize("has_quiz", [False, True])
+def test_episode_quiz_visibility_in_browser(tmp_path, has_quiz):
+    import rss
+
+    browser = next((path for name in (
+        "google-chrome", "chromium", "chromium-browser")
+        if (path := shutil.which(name))), None)
+    if not browser:
+        pytest.skip("Chrome or Chromium is required for the browser check")
+
+    episode = {"title": "T", "date": "2026-12-01", "description": "<p>d</p>",
+               "image_url": "", "srt_url": "", "slug": "fixture",
+               "audio_url": "https://example.invalid/fixture.mp3"}
+    rss._generate_episode_pages([episode], "Show", tmp_path)
+    page = tmp_path / "episodes" / "fixture" / "index.html"
+    quiz = _quiz()
+    quiz.pop("outro")
+    body = json.dumps(json.dumps(qz.quiz_payload(quiz))) if has_quiz else "null"
+    fetch_stub = (
+        "<script>window.fetch=()=>Promise.resolve(new Response("
+        f"{body},{{status:{200 if has_quiz else 404}}}));</script>")
+    probe = """<script>setTimeout(() => {
+      const quiz = document.querySelector('#quiz');
+      const probe = document.createElement('pre'); probe.id = 'quiz-probe';
+      probe.textContent = JSON.stringify({display:getComputedStyle(quiz).display,
+        cards:quiz.querySelectorAll('.qz-card').length});
+      document.body.appendChild(probe);
+    }, 100);</script>"""
+    page.write_text(page.read_text().replace("<head>", "<head>" + fetch_stub)
+                    .replace("</body>", probe + "</body>"))
+    result = subprocess.run(
+        [browser, "--headless=new", "--no-sandbox", "--disable-gpu",
+         "--no-first-run", "--disable-background-networking",
+         f"--user-data-dir={tmp_path / 'browser-profile'}",
+         "--virtual-time-budget=1000", "--dump-dom", page.as_uri()],
+        capture_output=True, text=True, check=True, timeout=30)
+    dom = BeautifulSoup(result.stdout, "html.parser")
+    state = json.loads(dom.select_one("#quiz-probe").text)
+
+    assert (state["display"] != "none") is has_quiz
+    assert state["cards"] == (3 if has_quiz else 0)
 
 
 def test_publish_episode_uploads_quiz_sidecar(monkeypatch, tmp_path):
