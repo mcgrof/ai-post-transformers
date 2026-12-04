@@ -2651,7 +2651,7 @@ def create_podcast(text, config, covered_topics=None, opening_reason=None):
 
     Returns (tmpdir, list_file, segment_files, sources, topic_names,
     script, opening_reason_used, quiz); quiz is None unless
-    podcast.quiz.enabled and quiz generation succeeded.
+    podcast.quiz.enabled (default true) and quiz generation succeeded.
     """
     import subprocess
     import tempfile
@@ -2681,7 +2681,7 @@ def create_podcast(text, config, covered_topics=None, opening_reason=None):
     # pose questions with pauses; the intro and hosts are untouched.
     quiz = None
     quiz_config = podcast_config.get("quiz", {}) or {}
-    if quiz_config.get("enabled", False):
+    if quiz_config.get("enabled", True):
         from quiz import DEFAULT_POINTER, generate_quiz
         print("[Podcast] Generating comprehension quiz...", file=sys.stderr)
         quiz, script = generate_quiz(

@@ -118,7 +118,7 @@ podcast:
   # <episode>.quiz.json (published next to the MP3) drives a gradeable
   # quiz on the episode page. pointer is spoken: where listeners find it.
   quiz:
-    enabled: false
+    enabled: true
     pointer: the quiz on this episode's page at podcast dot do-not-panic dot com
   min_minutes: 12
   max_minutes: 17
