@@ -95,24 +95,35 @@ def _valid_quiz(quiz):
     if not isinstance(ideas, list) or not 2 <= len(ideas) <= 5:
         return "need 2-5 ideas"
     for i, idea in enumerate(ideas):
-        ladder = idea.get("ladder") if isinstance(idea, dict) else None
+        if not isinstance(idea, dict) or not isinstance(idea.get("idea"), str) \
+                or not idea["idea"].strip():
+            return f"idea {i} needs a non-empty label"
+        ladder = idea.get("ladder")
         if not isinstance(ladder, list) or \
+                not all(isinstance(q, dict) for q in ladder) or \
                 [q.get("level") for q in ladder] != list(LEVELS):
             return f"idea {i} ladder must be foundation, core, stretch"
         for q in ladder:
             if not all(isinstance(q.get(k), str) and q[k].strip()
                        for k in ("question", "reference_answer")):
                 return f"idea {i} has an empty question or answer"
-            if not isinstance(q.get("key_points"), list) or not q["key_points"]:
+            if not isinstance(q.get("key_points"), list) or not q["key_points"] \
+                    or not all(isinstance(p, str) and p.strip()
+                               for p in q["key_points"]):
                 return f"idea {i} question lacks key_points"
+            mistakes = q.get("misconceptions", [])
+            if not isinstance(mistakes, list) or not all(
+                    isinstance(m, str) and m.strip() for m in mistakes):
+                return f"idea {i} misconceptions must be a list of text"
+            if not isinstance(q.get("hint", ""), str):
+                return f"idea {i} hint must be text"
     spoken = quiz.get("spoken_questions")
     if not isinstance(spoken, list) or len(spoken) != 3:
         return "need exactly 3 spoken_questions"
     for ref in spoken:
-        try:
-            idea = ideas[int(ref["idea"])]
-            assert ref["level"] in LEVELS
-        except (KeyError, IndexError, TypeError, ValueError, AssertionError):
+        if not isinstance(ref, dict) or type(ref.get("idea")) is not int \
+                or not 0 <= ref["idea"] < len(ideas) \
+                or ref.get("level") not in LEVELS:
             return f"bad spoken question reference {ref!r}"
     outro = quiz.get("outro")
     if not isinstance(outro, list) or len(outro) < 5 or not all(
@@ -120,6 +131,11 @@ def _valid_quiz(quiz):
             and isinstance(s.get("text"), str) and s["text"].strip()
             for s in outro):
         return "outro must be >= 5 A/B segments"
+    for segment in outro:
+        if "pause_after" in segment and (
+                type(segment["pause_after"]) not in (int, float)
+                or segment["pause_after"] != 5):
+            return "outro pause_after must be 5 seconds"
     if sum(1 for s in outro if s.get("pause_after")) < 3:
         return "outro must pause after the 3 questions"
     return None
@@ -136,7 +152,8 @@ def _choices_error(q):
     if not isinstance(ans, int) or isinstance(ans, bool) or \
             not 0 <= ans < len(choices):
         return "answer must index a choice"
-    if not (isinstance(fb, list) and len(fb) == len(choices)):
+    if not (isinstance(fb, list) and len(fb) == len(choices) and all(
+            isinstance(line, str) and line.strip() for line in fb)):
         return "need one feedback line per choice"
     longest_wrong = max(len(c) for i, c in enumerate(choices) if i != ans)
     # LLMs write the right option longest; "pick the longest" must not work.
@@ -201,6 +218,8 @@ def add_choices(backend, model, quiz, level="foundation", attempts=3):
             items = llm_call(backend, model, CHOICES_PROMPT.format(
                 questions=listing, retry_note=note),
                 temperature=0.4, max_tokens=6000).get("items", [])
+            if not isinstance(items, list):
+                raise ValueError("multiple-choice items must be a list")
         except Exception as e:
             print(f"[Quiz] choices attempt failed: {e}", file=sys.stderr)
             continue
@@ -233,6 +252,18 @@ def generate_quiz(backend, model, script, source_text, final_count=3,
     Returns (quiz, new_script). On failure returns (None, script) so an
     episode is never lost to a quiz problem.
     """
+    if len(script) < 2:
+        return None, script
+    try:
+        return _generate_quiz(backend, model, script, source_text,
+                              final_count, pointer)
+    except Exception as e:
+        print(f"[Quiz] WARNING: quiz failed ({e}); episode ships without one",
+              file=sys.stderr)
+        return None, script
+
+
+def _generate_quiz(backend, model, script, source_text, final_count, pointer):
     final_count = min(final_count, len(script) - 1)
     head, tail = script[:-final_count], script[-final_count:]
     work = Path.cwd() / ".claude" / "paper-context"

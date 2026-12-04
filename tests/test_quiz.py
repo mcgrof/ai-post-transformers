@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 import quiz as qz
 
 
@@ -58,6 +60,77 @@ def test_generate_quiz_failure_keeps_script(monkeypatch, tmp_path):
     assert quiz is None and script is SCRIPT
 
 
+@pytest.mark.parametrize("path,value", [
+    (("ideas", 0, "ladder", 0), None),
+    (("ideas", 0, "idea"), None),
+    (("ideas", 0, "ladder", 0, "key_points"), [None]),
+    (("ideas", 0, "ladder", 0, "misconceptions"), "A mistake."),
+    (("ideas", 0, "ladder", 0, "hint"), ["A hint."]),
+    (("spoken_questions", 0, "idea"), -1),
+    (("spoken_questions", 0, "idea"), True),
+    (("outro", 2, "pause_after"), "five"),
+    (("outro", 2, "pause_after"), float("inf")),
+    (("outro", 2, "pause_after"), -5),
+])
+def test_malformed_quiz_keeps_original_script(
+        monkeypatch, tmp_path, path, value):
+    monkeypatch.chdir(tmp_path)
+    reply = _quiz()
+    target = reply
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    monkeypatch.setattr(qz, "llm_call", lambda *a, **k: reply)
+
+    quiz, script = qz.generate_quiz(None, "m", SCRIPT, "source")
+
+    assert quiz is None and script is SCRIPT
+
+
+def test_quiz_without_idea_label_keeps_original_script(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    reply = _quiz()
+    del reply["ideas"][0]["idea"]
+    monkeypatch.setattr(qz, "llm_call", lambda *a, **k: reply)
+
+    quiz, script = qz.generate_quiz(None, "m", SCRIPT, "source")
+
+    assert quiz is None and script is SCRIPT
+
+
+@pytest.mark.parametrize("items", [None, {}, "not a list"])
+def test_bad_choice_response_leaves_quiz_open_ended(
+        monkeypatch, tmp_path, items):
+    monkeypatch.chdir(tmp_path)
+    replies = iter([_quiz()] + [{"items": items}] * 3)
+    monkeypatch.setattr(qz, "llm_call", lambda *a, **k: next(replies))
+
+    quiz, script = qz.generate_quiz(None, "m", SCRIPT, "source")
+
+    assert quiz is not None and script[:7] == SCRIPT[:7]
+    assert all("choices" not in idea["ladder"][0] for idea in quiz["ideas"])
+    assert len(qz.quiz_payload(quiz)["prompts"]) == 3
+
+
+@pytest.mark.parametrize("stage", ["source_file", "choices"])
+def test_quiz_setup_and_processing_errors_keep_script(
+        monkeypatch, tmp_path, stage):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(qz, "llm_call", lambda *a, **k: _quiz())
+
+    def fail(*a, **k):
+        raise OSError("Quiz processing failed")
+
+    if stage == "source_file":
+        monkeypatch.setattr(qz.Path, "write_text", fail)
+    else:
+        monkeypatch.setattr(qz, "add_choices", fail)
+
+    quiz, script = qz.generate_quiz(None, "m", SCRIPT, "source")
+
+    assert quiz is None and script is SCRIPT
+
+
 def test_grading_prompt_has_slot_and_cheat_sheet():
     p = qz.grading_prompt(_quiz(), 1, "stretch")
     assert qz.ANSWER_SLOT in p and "idea 1" in p and "key_points" in p
@@ -78,6 +151,10 @@ def test_choices_validation_rejects_giveaways():
         "a longer and carefully qualified answer", "no", "nah", "nope"]))
     assert "index" in qz._choices_error(_mc(answer=4))
     assert "duplicate" in qz._choices_error(_mc(choices=["a", "A", "b", "c"]))
+
+
+def test_choices_reject_non_text_feedback():
+    assert qz._choices_error(_mc(choice_feedback=[None, "no", "no", "no"]))
 
 
 def test_accept_shuffles_stably_and_strips_bad_choices():
