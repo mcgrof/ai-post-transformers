@@ -1697,6 +1697,8 @@ document.addEventListener('click', (e) => {
 
 def _generate_episode_pages(episodes, show_title, output_dir):
     """Generate individual episode pages under episodes/{slug}/index.html."""
+    from quiz import quiz_section_html
+
     for ep in episodes:
         slug = ep.get("slug", "")
         if not slug:
@@ -1728,6 +1730,12 @@ def _generate_episode_pages(episodes, show_title, output_dir):
                 f'<a href="{html.escape(ep["srt_url"])}">'
                 f'&#128196; Subtitles</a>')
         links_html = " &nbsp;&middot;&nbsp; ".join(links)
+
+        # Quiz sidecar published next to the MP3; the section stays
+        # hidden unless it loads, so legacy episodes are unaffected.
+        quiz_html = ""
+        if ep["audio_url"].endswith(".mp3"):
+            quiz_html = quiz_section_html(ep["audio_url"][:-4] + ".quiz.json")
 
         page = f"""<!DOCTYPE html>
 <html lang="en">
@@ -1837,6 +1845,7 @@ h1 {{
   {audio_html}
   <div class="ep-links">{links_html}</div>
   <div class="ep-desc">{_normalize_description_html(ep["description"])}</div>
+  {quiz_html}
 </div>
 
 <div class="footer">

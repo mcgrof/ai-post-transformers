@@ -136,6 +136,18 @@ def test_quiz_section_loads_url_and_starts_hidden():
     assert qz.quiz_section_html("</script>").count("</script>") == 1
 
 
+def test_episode_page_has_quiz_only_for_mp3(tmp_path):
+    import rss
+    base = {"title": "T", "date": "2026-12-01", "description": "<p>d</p>",
+            "image_url": "", "srt_url": ""}
+    eps = [dict(base, slug="new", audio_url="https://h/episodes/new-abc.mp3"),
+           dict(base, slug="old", audio_url="https://h/episodes/old.m4a")]
+    rss._generate_episode_pages(eps, "Show", tmp_path)
+    new = (tmp_path / "episodes" / "new" / "index.html").read_text()
+    old = (tmp_path / "episodes" / "old" / "index.html").read_text()
+    assert 'fetch("https://h/episodes/new-abc.quiz.json")' in new
+    assert "renderQuiz" not in old
+
 
 def test_publish_episode_uploads_quiz_sidecar(monkeypatch, tmp_path):
     import r2_upload
