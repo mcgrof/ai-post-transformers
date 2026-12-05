@@ -1381,6 +1381,7 @@ footer a:hover {{ color: #ccc; }}
       </div>
     </span>
     <a href="/queue.html">Queue</a>
+    <a href="/aipt/">Library</a>
     <a href="/conference/announcements/">Announcements</a>
     <span class="dd-wrap">
       <button class="dd-btn" id="btn-conferences" onclick="event.stopPropagation(); document.getElementById('dd-conferences').classList.toggle('open')">Conferences &#9662;</button>
@@ -1957,6 +1958,8 @@ document.addEventListener('click', (e) => {
 def _generate_episode_pages(episodes, show_title, output_dir):
     """Generate individual episode pages under episodes/{slug}/index.html."""
     from quiz import quiz_section_html
+    from aipt.publication import page_catalog, episode_links
+    paper_catalog = page_catalog()
 
     for ep in episodes:
         slug = ep.get("slug", "")
@@ -2104,6 +2107,7 @@ h1 {{
   {audio_html}
   <div class="ep-links">{links_html}</div>
   <div class="ep-desc">{_normalize_description_html(ep["description"])}</div>
+  {episode_links(slug, paper_catalog)}
   {quiz_html}
 </div>
 

@@ -1,0 +1,19 @@
+[Unit]
+Description=AI Post Transformers public evidence and MCP service
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/aipt serve --host 127.0.0.1 --port 8765
+EnvironmentFile=%h/.config/aipt/server.env
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/state/ai-post-transformers/aipt/corpus
+MemoryMax=1G
+CPUQuota=100%
+
+[Install]
+WantedBy=default.target

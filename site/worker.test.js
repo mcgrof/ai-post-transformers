@@ -7,6 +7,29 @@ import worker, {
   IMMUTABLE_CACHE_CONTROL,
 } from './worker.js';
 
+test('library proxy preserves MCP requests and removes unrelated credentials', async () => {
+  let received;
+  const response = await worker.fetch(new Request(
+    'https://podcast.do-not-panic.com/papers/arxiv-2106.09685/methods-123/mcp', {
+      method: 'POST', body: '{"jsonrpc":"2.0","method":"initialize","id":1}',
+      headers: {'Content-Type':'application/json','Authorization':'private-token','Cookie':'session=private'},
+    }), {AIPT_ORIGIN:'https://aipt-origin.podcast.do-not-panic.com', AIPT_FETCH:async request => {
+      received = request;
+      return new Response('{"jsonrpc":"2.0","id":1,"result":{}}', {headers:{'Content-Type':'application/json'}});
+    }});
+  assert.equal(received.url, 'https://aipt-origin.podcast.do-not-panic.com/papers/arxiv-2106.09685/methods-123/mcp');
+  assert.equal(received.method, 'POST');
+  assert.equal(received.headers.get('Authorization'), null);
+  assert.equal(received.headers.get('Cookie'), null);
+  assert.match(await received.text(), /initialize/);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+});
+
+test('library stays unavailable without its configured origin', async () => {
+  const r = await worker.fetch(new Request('https://podcast.do-not-panic.com/aipt/mcp'), {});
+  assert.equal(r.status, 503);
+});
+
 
 class MockR2ObjectBody {
   constructor(body, size, httpMetadata = {}) {

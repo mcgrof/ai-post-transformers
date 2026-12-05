@@ -1,0 +1,14 @@
+[Unit]
+Description=Public transport for the podcast evidence service
+After=network-online.target aipt.service
+
+[Service]
+ExecStart=%h/.local/bin/cloudflared --no-autoupdate tunnel --protocol http2 run --token-file %h/.config/aipt/tunnel.token
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+MemoryMax=256M
+
+[Install]
+WantedBy=default.target

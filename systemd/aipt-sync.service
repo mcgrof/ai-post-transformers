@@ -1,0 +1,8 @@
+[Unit]
+Description=Synchronize retained podcast evidence
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/aipt sync --json
+EnvironmentFile=%h/.config/aipt/server.env
+NoNewPrivileges=true
