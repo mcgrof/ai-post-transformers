@@ -1,0 +1,344 @@
+[
+  {
+    "name": "reference-rank_one_with_bias",
+    "tool": "loralib_linear_forward",
+    "arguments": {
+      "weight": [
+        [
+          1.0,
+          2.0,
+          -1.0
+        ],
+        [
+          0.5,
+          -2.0,
+          3.0
+        ]
+      ],
+      "lora_a": [
+        [
+          0.25,
+          -0.5,
+          1.0
+        ]
+      ],
+      "lora_b": [
+        [
+          2.0
+        ],
+        [
+          -1.0
+        ]
+      ],
+      "inputs": [
+        [
+          1.0,
+          0.0,
+          -1.0
+        ],
+        [
+          0.5,
+          2.0,
+          1.0
+        ]
+      ],
+      "bias": [
+        0.25,
+        -0.75
+      ],
+      "lora_alpha": 2.0
+    },
+    "required_inputs": [
+      "weight",
+      "lora_a",
+      "lora_b",
+      "inputs"
+    ],
+    "expected_subset": {
+      "output": [
+        [
+          -0.75,
+          -1.75
+        ],
+        [
+          4.25,
+          -1.75
+        ]
+      ],
+      "shape": [
+        2,
+        2
+      ],
+      "provenance": {
+        "commit": "c4593f060e6a368d7bb5af5273b8e42810cdef90",
+        "source_sha256": "ea9fa6bd0930dfbf5af08440f6c71aeab3408cf07d3cca7620c86c45ea730797",
+        "symbol": "loralib.Linear.forward"
+      }
+    }
+  },
+  {
+    "name": "reference-rank_two_rectangular_no_bias",
+    "tool": "loralib_linear_forward",
+    "arguments": {
+      "weight": [
+        [
+          1.0,
+          -1.0
+        ],
+        [
+          0.0,
+          2.0
+        ],
+        [
+          -0.5,
+          1.5
+        ]
+      ],
+      "lora_a": [
+        [
+          1.0,
+          0.5
+        ],
+        [
+          -0.25,
+          2.0
+        ]
+      ],
+      "lora_b": [
+        [
+          1.0,
+          -1.0
+        ],
+        [
+          0.5,
+          0.25
+        ],
+        [
+          -2.0,
+          1.0
+        ]
+      ],
+      "inputs": [
+        [
+          1.0,
+          2.0
+        ],
+        [
+          -1.0,
+          0.5
+        ],
+        [
+          0.0,
+          -2.0
+        ]
+      ],
+      "bias": null,
+      "lora_alpha": 0.5
+    },
+    "required_inputs": [
+      "weight",
+      "lora_a",
+      "lora_b",
+      "inputs"
+    ],
+    "expected_subset": {
+      "output": [
+        [
+          -1.4375,
+          4.484375,
+          2.4375
+        ],
+        [
+          -2.0,
+          0.984375,
+          1.9375
+        ],
+        [
+          2.75,
+          -4.375,
+          -3.5
+        ]
+      ],
+      "shape": [
+        3,
+        3
+      ],
+      "provenance": {
+        "commit": "c4593f060e6a368d7bb5af5273b8e42810cdef90",
+        "source_sha256": "ea9fa6bd0930dfbf5af08440f6c71aeab3408cf07d3cca7620c86c45ea730797",
+        "symbol": "loralib.Linear.forward"
+      }
+    }
+  },
+  {
+    "name": "reference-zero_update",
+    "tool": "loralib_linear_forward",
+    "arguments": {
+      "weight": [
+        [
+          1.0,
+          2.0,
+          -1.0
+        ],
+        [
+          0.5,
+          -2.0,
+          3.0
+        ]
+      ],
+      "lora_a": [
+        [
+          0.25,
+          -0.5,
+          1.0
+        ]
+      ],
+      "lora_b": [
+        [
+          0.0
+        ],
+        [
+          0.0
+        ]
+      ],
+      "inputs": [
+        [
+          1.0,
+          0.0,
+          -1.0
+        ],
+        [
+          0.5,
+          2.0,
+          1.0
+        ]
+      ],
+      "bias": [
+        0.25,
+        -0.75
+      ],
+      "lora_alpha": 2.0
+    },
+    "required_inputs": [
+      "weight",
+      "lora_a",
+      "lora_b",
+      "inputs"
+    ],
+    "expected_subset": {
+      "output": [
+        [
+          2.25,
+          -3.25
+        ],
+        [
+          3.75,
+          -1.5
+        ]
+      ],
+      "shape": [
+        2,
+        2
+      ],
+      "provenance": {
+        "commit": "c4593f060e6a368d7bb5af5273b8e42810cdef90",
+        "source_sha256": "ea9fa6bd0930dfbf5af08440f6c71aeab3408cf07d3cca7620c86c45ea730797",
+        "symbol": "loralib.Linear.forward"
+      }
+    }
+  },
+  {
+    "name": "reference-zero_alpha",
+    "tool": "loralib_linear_forward",
+    "arguments": {
+      "weight": [
+        [
+          1.0,
+          -1.0
+        ],
+        [
+          0.0,
+          2.0
+        ],
+        [
+          -0.5,
+          1.5
+        ]
+      ],
+      "lora_a": [
+        [
+          1.0,
+          0.5
+        ],
+        [
+          -0.25,
+          2.0
+        ]
+      ],
+      "lora_b": [
+        [
+          1.0,
+          -1.0
+        ],
+        [
+          0.5,
+          0.25
+        ],
+        [
+          -2.0,
+          1.0
+        ]
+      ],
+      "inputs": [
+        [
+          1.0,
+          2.0
+        ],
+        [
+          -1.0,
+          0.5
+        ],
+        [
+          0.0,
+          -2.0
+        ]
+      ],
+      "bias": null,
+      "lora_alpha": 0.0
+    },
+    "required_inputs": [
+      "weight",
+      "lora_a",
+      "lora_b",
+      "inputs"
+    ],
+    "expected_subset": {
+      "output": [
+        [
+          -1.0,
+          4.0,
+          2.5
+        ],
+        [
+          -1.5,
+          1.0,
+          1.25
+        ],
+        [
+          2.0,
+          -4.0,
+          -3.0
+        ]
+      ],
+      "shape": [
+        3,
+        3
+      ],
+      "provenance": {
+        "commit": "c4593f060e6a368d7bb5af5273b8e42810cdef90",
+        "source_sha256": "ea9fa6bd0930dfbf5af08440f6c71aeab3408cf07d3cca7620c86c45ea730797",
+        "symbol": "loralib.Linear.forward"
+      }
+    }
+  }
+]
