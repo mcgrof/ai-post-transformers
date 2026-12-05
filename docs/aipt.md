@@ -7,7 +7,7 @@ no model, embedding service or API credits. Missing full text stays visible
 in the coverage report. A failed search does not establish that no answer
 exists elsewhere in the literature.
 
-Install the isolated service environment and launcher from this checkout:
+Install the isolated retrieval environment and launcher from this checkout:
 
 ```sh
 python3 -m venv .venv-aipt
@@ -66,8 +66,9 @@ public only when its recorded license permits redistribution; other
 source text stays in the authorized local projection.
 
 Set `aipt.enabled: true` to activate capture and public-evidence lookup in
-generation. Enable `aipt.public_enabled` only after the public origin and
-paper endpoints pass their HTTP checks; this separately controls site links.
+generation. `aipt.public_enabled` remains false. Any future public service
+must run separately with an eligible public corpus, without a proxy or
+tunnel back to the operator's machines.
 
 `aipt rebuild-index --json` rebuilds chunks and indexes from retained
 manifests atomically, preserving their current access rules. Back up the
@@ -79,10 +80,11 @@ publish pickup. Search and MCP never run ingestion or conversion jobs.
 
 ## MCP and paper releases
 
-The public library is at `https://podcast.do-not-panic.com/aipt/`.
-Connect an HTTP MCP client to
-`https://podcast.do-not-panic.com/aipt/mcp`. For local authorized research,
-configure the stdio command `aipt --scope owner mcp serve` instead.
+Configure local clients with `aipt --scope owner mcp serve`. The client
+starts the process and communicates over standard input and output; no
+inbound listener, public URL or tunnel is needed. Public HTTP endpoints
+are not deployed. Catalog endpoint URLs describe intended release targets,
+not currently available services.
 The shared `aipt` skill supplies the agent entry point; invocation syntax
 depends on the client.
 
@@ -113,8 +115,8 @@ live only after real HTTP initialization, discovery and source reads.
 Candidate, blocked, package-ready, live, degraded and retired states remain
 distinct. Failed checks do not make a package a working endpoint.
 
-The public HTTP process has no owner-authentication override. It listens on
-localhost behind the configured tunnel and the existing site worker. The
-worker retains normal podcast object delivery and proxies only library
-and paper-MCP routes. Keep tunnel credentials and runtime paths in local
-configuration, outside source and downloadable packages.
+`aipt serve` provides a loopback HTTP helper for transport testing. It is
+not installed as a persistent service. The podcast site worker serves
+public objects and never forwards MCP or library requests to a backend.
+Downloaded standalone tools run on the recipient's machine. Public hosting
+would require a separate deployment and isolation review.

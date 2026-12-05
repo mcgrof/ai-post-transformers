@@ -107,7 +107,7 @@ image_generation:
     Professional tech-forward aesthetic.
 aipt:
   enabled: true
-  # Enable public links after the origin and paper endpoints pass live checks.
+  # Public links require a separately hosted service, never a local bridge.
   public_enabled: false
 
 podcast:

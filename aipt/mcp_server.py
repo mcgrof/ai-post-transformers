@@ -15,7 +15,6 @@ from .store import CorpusError, encoded
 PAPER_SCOPE = contextvars.ContextVar("aipt_paper_scope", default=None)
 PUBLIC_HOSTS = [
     "podcast.do-not-panic.com",
-    "aipt-origin.podcast.do-not-panic.com",
     "127.0.0.1:*",
     "localhost:*",
     "testserver",
@@ -382,7 +381,6 @@ def application(corpus):
         allowed_hosts=PUBLIC_HOSTS,
         allowed_origins=[
             "https://podcast.do-not-panic.com",
-            "https://aipt-origin.podcast.do-not-panic.com",
         ],
     )
     corpus_server, paper_server = server(corpus), server(corpus, dynamic=True)
@@ -504,7 +502,6 @@ def application(corpus):
         origin = request.headers.get("origin")
         if host not in {
             "podcast.do-not-panic.com",
-            "aipt-origin.podcast.do-not-panic.com",
             "127.0.0.1",
             "localhost",
             "testserver",
