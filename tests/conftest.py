@@ -93,6 +93,7 @@ def isolate_from_real_r2():
     or monkeypatch this themselves.
     """
     mp = pytest.MonkeyPatch()
+    mp.setenv("AIPT_ENABLED", "0")
     for var in (
         "AWS_ENDPOINT_URL",
         "AWS_ACCESS_KEY_ID",

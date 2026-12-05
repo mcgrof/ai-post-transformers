@@ -137,6 +137,9 @@ def run_queue(config):
             _log("[Queue]", f"Added {_c('green', str(added))} papers "
                  "from GitHub Issues")
 
+    from aipt.ingest import best_effort, harvest
+    best_effort(harvest, papers)
+
     # Remove already-covered papers
     before = len(papers)
     papers = [p for p in papers if p["arxiv_id"] not in exclude_ids]
@@ -189,6 +192,8 @@ def _run_editorial_queue(scorer, papers, config, date_str, base,
     # Second pass: LLM review on shortlist
     reviewer = LLMReviewer(config)
     reviewed = reviewer.review_papers(shortlist)
+    from aipt.ingest import best_effort, harvest
+    best_effort(harvest, [record.to_dict() for record in reviewed])
 
     # Build final queue sections
     sections = build_final_queue(reviewed, records, config)

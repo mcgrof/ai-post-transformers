@@ -105,6 +105,10 @@ image_generation:
   style_prompt: Dark-themed podcast infographic cover art. Deep navy/charcoal background
     with vibrant accent colors (cyan, electric blue, orange). Clean modern typography.
     Professional tech-forward aesthetic.
+aipt:
+  # Enable after the initial backfill and service validation.
+  enabled: false
+
 podcast:
   audio_dir: drafts
   tts_backend: auto  # 'elevenlabs', 'kokoro', 'piper', or 'auto' (try in order)

@@ -16,6 +16,11 @@ _TEXT_SUFFIXES = {".txt", ".md", ".markdown", ".text"}
 _HTML_BLOCK_TAGS = ("h1", "h2", "h3", "h4", "p", "li", "blockquote", "pre")
 
 
+def _retain_source(url, text, **kwargs):
+    from aipt.ingest import best_effort, capture_source
+    best_effort(capture_source, str(url), text, **kwargs)
+
+
 _ARXIV_ABS_RE = re.compile(
     r"https?://(?:www\.)?arxiv\.org/(?:abs|html)/"
     r"(\d{4}\.\d{4,5}(?:v\d+)?)(?:\.pdf)?(?:[?#].*)?$"
@@ -384,7 +389,9 @@ def download_html_text(url, timeout=60):
             f"URL did not return HTML: {resolved_url} "
             f"(content-type: {content_type})"
         )
-    return _extract_html_main_text(resp.content, source_url=resolved_url)
+    text = _extract_html_main_text(resp.content, source_url=resolved_url)
+    _retain_source(url, text, content=resp.content, suffix=".html")
+    return text
 
 
 def download_and_extract(url):
@@ -409,8 +416,11 @@ def download_and_extract(url):
                 f"[PDF] Loaded {len(text)} chars from text source {local}",
                 file=sys.stderr,
             )
+            _retain_source(url, text, path=local)
             return text
-        return extract_text(local)
+        text = extract_text(local)
+        _retain_source(url, text, path=local)
+        return text
     try:
         pdf_path = download_pdf(url)
     except requests.exceptions.HTTPError as exc:
@@ -436,6 +446,8 @@ def download_and_extract(url):
             ) from exc
         return text
     try:
-        return extract_text(pdf_path)
+        text = extract_text(pdf_path)
+        _retain_source(url, text, path=pdf_path)
+        return text
     finally:
         pdf_path.unlink(missing_ok=True)

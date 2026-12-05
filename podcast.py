@@ -20,6 +20,7 @@ from elevenlabs_client import create_podcast, finalize_podcast, save_transcript,
 from image_gen import DEFAULT_IMAGE_MODEL, generate_episode_image
 from local_cover import render_title_cover
 from pdf_utils import download_and_extract
+from aipt.ingest import begin_generation, generation_metadata
 from rss import generate_feed
 from scholar_urls import repair_description
 from paper_links import canonical_arxiv_pdf, resolve_reference_urls
@@ -521,6 +522,7 @@ def generate_podcast(config, arxiv_id=None):
         config: Full application config dict.
         arxiv_id: Optional specific arXiv ID. If None, picks the top uncovered paper.
     """
+    begin_generation()
     conn = get_connection()
     init_db(conn)
 
@@ -588,7 +590,8 @@ def generate_podcast(config, arxiv_id=None):
         # Save script JSON for future use
         script_file = audio_file.with_suffix(".json")
         with open(script_file, "w") as f:
-            json.dump({"script": script, "sources": sources, "topics": topic_names}, f, indent=2)
+            json.dump({"script": script, "sources": sources, "topics": topic_names,
+                       **generation_metadata()}, f, indent=2)
 
         # Record new topics as covered
         if topic_names:
@@ -859,6 +862,7 @@ def generate_podcast_from_urls(urls, config, goal=None, description_guidance=Non
         config: Full application config dict.
         goal: Optional focus topic injected into podcast instructions.
     """
+    begin_generation()
     # Download and extract text from all PDFs
     papers_text = []
     for url in urls:
@@ -964,7 +968,8 @@ def generate_podcast_from_urls(urls, config, goal=None, description_guidance=Non
         # Save script JSON
         script_file = audio_file.with_suffix(".json")
         with open(script_file, "w") as f:
-            json.dump({"script": script, "sources": sources, "topics": topic_names}, f, indent=2)
+            json.dump({"script": script, "sources": sources, "topics": topic_names,
+                       **generation_metadata()}, f, indent=2)
 
         # Record new topics
         if topic_names:

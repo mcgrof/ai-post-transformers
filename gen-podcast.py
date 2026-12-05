@@ -115,6 +115,9 @@ def run_digest(config):
     # 3. Enrich with Semantic Scholar citation data
     papers = enrich_papers(papers)
 
+    from aipt.ingest import best_effort, harvest
+    best_effort(harvest, papers)
+
     # 4. Score against interest profile
     from interests import InterestScorer
     scorer = InterestScorer(config, podcasted_ids=podcasted_ids)
@@ -791,6 +794,9 @@ def _publish_episode(config, draft=None, private=False, owner=None):
 
     # Publish listings/feed only after their page dependencies are uploaded.
     _publish_site(config)
+
+    from aipt.ingest import best_effort, publication
+    best_effort(publication, episode.get("id"))
 
     # Remove from admin drafts + delete R2 draft files now that publish succeeded
     try:

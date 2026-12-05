@@ -1795,11 +1795,18 @@ def generate_podcast_script(text, config, covered_topics=None, opening_reason=No
             "scope_vs_claims": {}
         }
 
-    # SKIP Pass 2.5a and 2.5b for now — they're prone to hanging and are optional for script generation
+    from aipt.ingest import best_effort, retain_analysis
+    best_effort(retain_analysis, text, analysis)
+
+    # External review passes remain optional; local retrieval needs no LLM call.
     local_adversarial = {"prior_episodes": []}
     adversarial = {"adversarial_findings": [], "new_critical_questions": []}
 
     questions_text = "\n".join([f"- {q}" for q in analysis.get("critical_questions", [])])
+    from aipt.generation import public_evidence
+    evidence = public_evidence(text, analysis)
+    if evidence:
+        questions_text += "\n\n" + evidence
 
     # Include blind spots and scope analysis in critical questions
     blind_spots = analysis.get("blind_spots", [])

@@ -52,6 +52,8 @@ def fetch_arxiv_papers(categories, hours_back=48):
         })
 
     print(f"[arXiv] Fetched {len(papers)} papers", file=sys.stderr)
+    from aipt.ingest import best_effort, harvest
+    best_effort(harvest, papers)
     return papers
 
 
@@ -163,6 +165,8 @@ def fetch_arxiv_papers_extended(categories, days_back=180, max_results=5000):
           f"90d: {sum(1 for p in papers if p.get('time_window') == '90d')}, "
           f"180d: {sum(1 for p in papers if p.get('time_window') == '180d')})",
           file=sys.stderr)
+    from aipt.ingest import best_effort, harvest
+    best_effort(harvest, papers)
     return papers
 
 
