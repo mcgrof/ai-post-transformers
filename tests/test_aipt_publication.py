@@ -8,8 +8,24 @@ from pathlib import Path
 import pytest
 
 from aipt.publication import episode_links
+from aipt import publication
 from aipt.releases import check_package, register_lora
 from aipt.store import Corpus, CorpusError, digest
+
+
+def test_site_links_stay_disabled_until_public_transport_is_activated(
+    monkeypatch,
+):
+    monkeypatch.setattr(publication, "enabled", lambda: True)
+    monkeypatch.setattr(
+        publication, "settings", lambda: {"public_enabled": False}
+    )
+    monkeypatch.setattr(
+        publication,
+        "state_directory",
+        lambda: pytest.fail("Must not load the catalog"),
+    )
+    assert publication.page_catalog() == {}
 
 
 def test_only_live_paper_links_render_with_escaped_titles():

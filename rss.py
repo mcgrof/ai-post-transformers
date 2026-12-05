@@ -1306,6 +1306,12 @@ def generate_index(config, feed_path=None):
         for conf_id, conf_name in conferences
     )
 
+    library_html = (
+        '<a href="/aipt/">Library</a>'
+        if config.get("aipt", {}).get("public_enabled", False)
+        else ""
+    )
+
     page = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1381,7 +1387,7 @@ footer a:hover {{ color: #ccc; }}
       </div>
     </span>
     <a href="/queue.html">Queue</a>
-    <a href="/aipt/">Library</a>
+    {library_html}
     <a href="/conference/announcements/">Announcements</a>
     <span class="dd-wrap">
       <button class="dd-btn" id="btn-conferences" onclick="event.stopPropagation(); document.getElementById('dd-conferences').classList.toggle('open')">Conferences &#9662;</button>

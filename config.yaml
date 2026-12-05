@@ -106,8 +106,9 @@ image_generation:
     with vibrant accent colors (cyan, electric blue, orange). Clean modern typography.
     Professional tech-forward aesthetic.
 aipt:
-  # Enable after the initial backfill and service validation.
-  enabled: false
+  enabled: true
+  # Enable public links after the origin and paper endpoints pass live checks.
+  public_enabled: false
 
 podcast:
   audio_dir: drafts

@@ -3,7 +3,7 @@
 import html
 import json
 
-from .config import enabled, state_directory
+from .config import enabled, settings, state_directory
 
 
 def export_catalog(corpus):
@@ -42,7 +42,7 @@ def export_catalog(corpus):
 
 
 def page_catalog():
-    if not enabled():
+    if not enabled() or not settings().get("public_enabled", False):
         return {}
     try:
         return json.loads(
