@@ -1,0 +1,85 @@
+"""Export only public, validated paper links for static episode pages."""
+
+import html
+import json
+
+from .config import enabled, state_directory
+
+
+def export_catalog(corpus):
+    releases = [
+        r
+        for r in corpus.mcp_list()["releases"]
+        if r["status"] in ("live", "degraded")
+    ]
+    links = {}
+    for release in releases:
+        for episode in release.get("episode_snapshot", []):
+            slug = episode["url"].rstrip("/").rsplit("/", 1)[-1]
+            links.setdefault(slug, []).append(
+                {
+                    k: release[k]
+                    for k in (
+                        "paper_key",
+                        "release_id",
+                        "title",
+                        "endpoint",
+                        "status",
+                        "capability",
+                    )
+                }
+            )
+    data = {
+        "schema_version": 1,
+        "corpus_revision": corpus.revision(),
+        "episodes": links,
+    }
+    destination = corpus.directory / "public-catalog.json"
+    temporary = destination.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data, sort_keys=True))
+    temporary.replace(destination)
+    return {"releases": len(releases), "episodes_with_servers": len(links)}
+
+
+def page_catalog():
+    if not enabled():
+        return {}
+    try:
+        return json.loads(
+            (state_directory() / "public-catalog.json").read_text()
+        ).get("episodes", {})
+    except (OSError, ValueError):
+        return {}
+
+
+def episode_links(slug, catalog):
+    releases = sorted(
+        catalog.get(slug, []),
+        key=lambda r: (
+            r["capability"] == "knowledge_only",
+            r["paper_key"],
+            r["release_id"],
+        ),
+    )
+    seen, links = set(), []
+    for release in releases:
+        if release["status"] != "live" or release["paper_key"] in seen:
+            continue
+        seen.add(release["paper_key"])
+        url = "/aipt/?paper=" + release["paper_key"]
+        links.append(
+            '<a href="'
+            + html.escape(url, quote=True)
+            + '">'
+            + html.escape(release["title"])
+            + "</a>"
+        )
+        if len(links) == 3:
+            break
+    return (
+        '<div class="ep-paper-tools"><strong>Paper tools:</strong> '
+        + " &middot; ".join(links)
+        + "</div>"
+        if links
+        else ""
+    )
