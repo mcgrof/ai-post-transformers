@@ -41,6 +41,8 @@ published episode discussion.
 
 Search results carry source URLs, exact versions or acquisition hashes,
 parser versions and available PDF pages, headings or subtitle times.
+`sha256` hashes the retained sections and their locators;
+`original_sha256` hashes the downloaded source bytes when available.
 Unavailable locators are not inferred. Result sets last at most 24 hours
 and the latest 5,000 sets per scope; reads recheck current permissions.
 Initial results are bounded and avoid adjacent overlapping passages.
@@ -62,6 +64,10 @@ run is approved for public publication; approved analysis is owner-only.
 Publication activates the associated transcript. Full paper text is
 public only when its recorded license permits redistribution; other
 source text stays in the authorized local projection.
+
+Set `aipt.enabled: true` to activate capture and public-evidence lookup in
+generation. Enable `aipt.public_enabled` only after the public origin and
+paper endpoints pass their HTTP checks; this separately controls site links.
 
 `aipt rebuild-index --json` rebuilds chunks and indexes from retained
 manifests atomically, preserving their current access rules. Back up the
