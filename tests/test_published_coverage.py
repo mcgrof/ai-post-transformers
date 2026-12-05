@@ -120,3 +120,81 @@ def test_title_recovery_cannot_reintroduce_private_or_draft_sources(
         )
     )
     assert f"arxiv:2608.1302{number}" not in build_index(published)["papers"]
+
+
+def test_worker_rechecks_before_any_generation(published, monkeypatch):
+    from scripts import run_generation_worker as worker
+    from scripts.queue_store import InMemoryQueueStore
+
+    monkeypatch.setattr(worker, "ROOT", published)
+    monkeypatch.setattr(
+        worker,
+        "_run_generation",
+        lambda *a, **kw: pytest.fail("Must not spend generation work"),
+    )
+    store = InMemoryQueueStore()
+    sub = {
+        "urls": ["http://arxiv.org/abs/2608.13021v9"],
+        "status": "submitted",
+    }
+    store.save_submission("submissions/late.json", sub)
+    assert not worker.process_submission(
+        dict(sub, _key="submissions/late.json"), "owner", store=store
+    )
+    record, _ = store.load_submission("submissions/late.json")
+    assert record["status"] == "rejected"
+    assert record["rejection_reason"] == "already_covered"
+    assert record["covered_episodes"][0]["url"].endswith("/primary/")
+    assert record["claim_token"] is None
+
+
+def test_explicit_revision_and_private_work_are_not_silently_blocked(
+    published, monkeypatch
+):
+    from scripts import run_generation_worker as worker
+
+    monkeypatch.setattr(worker, "ROOT", published)
+    sub = {"urls": ["https://arxiv.org/pdf/2608.13021"]}
+    assert worker._covered_submission(sub)
+    assert not worker._covered_submission(
+        dict(sub, parent_draft_key="drafts/version.mp3")
+    )
+    assert not worker._covered_submission(dict(sub, visibility="private"))
+
+
+def test_r2_worker_also_rejects_covered_papers_without_generating(
+    published, monkeypatch
+):
+    import io
+    from scripts import run_generation_worker as worker
+
+    monkeypatch.setattr(worker, "ROOT", published)
+    monkeypatch.setattr(
+        worker,
+        "_run_generation",
+        lambda *a, **kw: pytest.fail("Must not generate"),
+    )
+    sub = {
+        "urls": ["https://arxiv.org/pdf/2608.13021v2"],
+        "status": "submitted",
+    }
+    key = "submissions/late.json"
+
+    class Client:
+        data = json.dumps(sub).encode()
+
+        def get_object(self, **kwargs):
+            return {"Body": io.BytesIO(self.data)}
+
+        def put_object(self, **kwargs):
+            self.data = (
+                kwargs["Body"].encode()
+                if isinstance(kwargs["Body"], str)
+                else kwargs["Body"]
+            )
+
+    client = Client()
+    assert not worker.process_submission(
+        dict(sub, _key=key), "owner", bucket="test", client=client
+    )
+    assert json.loads(client.data)["rejection_reason"] == "already_covered"

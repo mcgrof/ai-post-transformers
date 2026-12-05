@@ -833,6 +833,21 @@ def _upload_draft_artifacts(draft_stem: str) -> tuple[bool, dict]:
 # QueueStore-based process_submission
 # ---------------------------------------------------------------------------
 
+def _covered_submission(sub):
+    if sub.get("visibility") == "private" or sub.get("parent_draft_key"):
+        return []
+    from published_coverage import build_index, matches
+
+    return matches(sub.get("urls", []), build_index(ROOT))
+
+
+def _covered_updates(covered):
+    return {"status": "rejected", "rejection_reason": "already_covered",
+            "error": "Already covered: " + covered[0]["title"] + " — " + covered[0]["url"],
+            "covered_episodes": covered, "claimed_by": None, "claim_token": None,
+            "lease_expires_at": None}
+
+
 def _process_submission_store(sub, admin_id, *, store):
     """Claim, generate, and update status using a transactional QueueStore."""
     key = sub["_key"]
@@ -843,6 +858,12 @@ def _process_submission_store(sub, admin_id, *, store):
         print(f"[gen-worker] Could not claim {key}")
         return False
     claim_token = claimed["claim_token"]
+
+    covered = _covered_submission(sub)
+    if covered:
+        store.update_submission(key, _covered_updates(covered))
+        print(f"[gen-worker] Already covered; rejected {key}")
+        return False
 
     store.update_submission(key, {"status": "generation_running"})
 
@@ -957,6 +978,12 @@ def process_submission(sub, admin_id, *, bucket=None, client=None,
 
     claimed = _claim_submission(bucket, client, sub, admin_id)
     claim_token = claimed.get("claim_token")
+
+    covered = _covered_submission(sub)
+    if covered:
+        _update_submission(bucket, client, key, _covered_updates(covered))
+        print(f"[gen-worker] Already covered; rejected {key}")
+        return False
 
     _update_submission(bucket, client, key, {"status": "generation_running"})
 
