@@ -2004,6 +2004,7 @@ function queuePageWithData(data, subsData) {
           credentials: 'same-origin'
         });
         const data = await res.json();
+        if (data.code === 'already_covered') showCoveredPapers(data);
         if (!data.success) {
           throw new Error(data.error || 'Failed to queue generation');
         }
@@ -3157,6 +3158,35 @@ function toggleCustomScriptMode() {
   document.querySelector('button[type="submit"]').textContent = isCustom ? 'Submit Script' : 'Submit Papers';
 }
 
+function showCoveredPapers(data) {
+  let box = document.getElementById('covered-papers-notice');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'covered-papers-notice';
+    box.setAttribute('role', 'alert');
+    box.style.cssText = 'padding:14px;margin:12px 0;border:1px solid var(--accent);border-radius:8px';
+    const target = document.getElementById('submit-form') || document.querySelector('.page-header');
+    if (target) target.appendChild(box);
+  }
+  box.replaceChildren();
+  const label = document.createElement('p');
+  label.textContent = 'Already covered. Open the published episode:';
+  box.appendChild(label);
+  const seen = new Set();
+  for (const episode of data.covered_episodes || []) {
+    try {
+      const url = new URL(episode.url);
+      if (url.origin !== 'https://podcast.do-not-panic.com' || !url.pathname.startsWith('/episodes/') || seen.has(url.href)) continue;
+      seen.add(url.href);
+      const link = document.createElement('a');
+      link.href = url.href;
+      link.textContent = episode.title;
+      link.style.display = 'block';
+      box.appendChild(link);
+    } catch {}
+  }
+}
+
 async function handleSubmit(e) {
   e.preventDefault();
   const urlsField = document.getElementById('urls');
@@ -3282,6 +3312,11 @@ async function handleSubmit(e) {
       return;
     }
     const data = await res.json();
+    if (data.code === 'already_covered') showCoveredPapers(data);
+    if (data.duplicate && data.existing_submission) {
+      showToast('Already tracked — ' + data.existing_submission.status.replace(/_/g, ' '));
+      return;
+    }
     if (data.success) {
       const msg = isCustomScript
         ? 'Submitted custom script — pending generation pickup'
@@ -4688,8 +4723,17 @@ async function getIssues() {
 // Extract arXiv ID from various URL formats.
 // Supports /abs/, /pdf/, and bare IDs like 2401.12345 or 2401.12345v2.
 function extractArxivId(url) {
-  const m = url.match(/arxiv\.org\/(?:abs|pdf|html)\/(\d{4}\.\d{4,5}(?:v\d+)?)/);
-  if (m) return m[1].replace(/v\d+$/, '');
+  try {
+    const u = new URL(url);
+    if (['arxiv.org', 'www.arxiv.org', 'export.arxiv.org'].includes(u.hostname)) {
+      const m = u.pathname.match(/^\/(?:abs|pdf|html)\/((?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/\d{7}))(?:v\d+)?(?:\.pdf)?\/?$/);
+      if (m) return m[1];
+    }
+    if (['doi.org', 'www.doi.org', 'dx.doi.org'].includes(u.hostname)) {
+      const m = u.pathname.match(/^\/10\.48550\/arxiv\.(\d{4}\.\d{4,5})(?:v\d+)?$/i);
+      if (m) return m[1];
+    }
+  } catch {}
   return null;
 }
 
@@ -4836,6 +4880,9 @@ function normalizeSubmissionIdentity(url) {
 
   try {
     const u = new URL(raw);
+    if (['doi.org', 'www.doi.org', 'dx.doi.org'].includes(u.hostname)) {
+      return `doi:${u.pathname.slice(1).toLowerCase()}`;
+    }
     u.hash = '';
     if (u.searchParams && typeof u.searchParams.sort === 'function') {
       u.searchParams.sort();
@@ -5007,7 +5054,29 @@ async function submitPapersPayload(body, env, ctx, adminId) {
     return { error: 'Private submissions require authentication' };
   }
 
-  const submissions = await listSubmissionRecords(env);
+  if (!isPrivate) {
+    const object = await env.ADMIN_BUCKET.get('published-coverage.json');
+    if (!object) return {error: 'Published-paper coverage is unavailable. Please retry shortly.', code: 'coverage_unavailable'};
+    const index = await object.json();
+    if (index.schema_version !== 1 || !index.papers || typeof index.papers !== 'object') {
+      return {error: 'Published-paper coverage is unavailable. Please retry shortly.', code: 'coverage_unavailable'};
+    }
+    const covered = [];
+    for (const identity of deriveSourceIdentities(urls)) {
+      for (const episode of index.papers[identity] || []) {
+        covered.push({...episode, source_identity: identity});
+      }
+    }
+    if (covered.length) {
+      return {success: false, code: 'already_covered', duplicate: true, count: 0,
+        error: 'Already covered: ' + covered[0].title + ' — ' + covered[0].url,
+        covered_episodes: covered};
+    }
+  }
+
+  const submissions = (await listSubmissionRecords(env)).filter(sub => isPrivate
+    ? sub.visibility === 'private' && sub.owner === adminId
+    : sub.visibility !== 'private');
   const existing = findBlockingSubmission(submissions, urls);
   if (existing) {
     return {

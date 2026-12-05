@@ -91,7 +91,7 @@ class MockBucket {
 
 function makeEnv(seed = {}) {
   return {
-    ADMIN_BUCKET: new MockBucket(seed.admin),
+    ADMIN_BUCKET: new MockBucket({'published-coverage.json': {schema_version: 1, papers: {}}, ...seed.admin}),
     PODCAST_BUCKET: new MockBucket(seed.podcast),
   };
 }
@@ -1123,6 +1123,54 @@ test('GET and POST /api/publish expose publish status and actions', async () => 
 // =========================================================================
 // Submission lifecycle tests
 // =========================================================================
+
+test('published papers block submit and quick-generate outside recent submissions', async () => {
+  for (const path of ['/api/submit', '/api/generate']) {
+    const episode = {title: 'Published research', url: 'https://podcast.do-not-panic.com/episodes/published/', guid: 'public'};
+    const env = makeEnv({admin: {'published-coverage.json': {schema_version: 1, papers: {'arxiv:2608.13023': [episode]}}}});
+    const response = await worker.fetch(new Request('https://admin.test' + path, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({urls: ['http://arxiv.org/abs/2608.13023v2', 'https://arxiv.org/pdf/2609.12345']}),
+    }), env, {});
+    const result = await response.json();
+    assert.equal(result.code, 'already_covered');
+    assert.equal(result.success, false);
+    assert.equal(result.count, 0);
+    assert.equal(result.covered_episodes[0].url, episode.url);
+    assert.equal([...env.ADMIN_BUCKET.objects.keys()].filter(k => k.startsWith('submissions/')).length, 0);
+  }
+});
+
+test('missing coverage does not silently accept a public paper', async () => {
+  const env = makeEnv();
+  env.ADMIN_BUCKET.objects.delete('published-coverage.json');
+  const response = await worker.fetch(new Request('https://admin.test/api/submit', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({urls: ['https://arxiv.org/pdf/2608.13023']}),
+  }), env, {});
+  assert.equal((await response.json()).code, 'coverage_unavailable');
+});
+
+test('another admins private submission never blocks or leaks into public submissions', async () => {
+  const env = makeEnv({admin: {'submissions/secret.json': {
+    urls: ['https://arxiv.org/pdf/2608.13023'], status: 'published',
+    visibility: 'private', owner: 'other@example.org', title: 'Secret title',
+  }}});
+  const response = await worker.fetch(new Request('https://admin.test/api/submit', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({urls: ['https://arxiv.org/abs/2608.13023v1']}),
+  }), env, {});
+  const result = await response.json();
+  assert.equal(result.success, true);
+  assert.equal(result.count, 1);
+  assert.equal(result.duplicate, undefined);
+  assert.ok(!JSON.stringify(result).includes('Secret title'));
+});
+
+test('arxiv identity uses the real hostname and treats arxiv DOI as the same paper', () => {
+  assert.deepEqual(deriveSourceIdentities(['https://doi.org/10.48550/arXiv.2608.13023']), ['arxiv:2608.13023']);
+  assert.notDeepEqual(deriveSourceIdentities(['https://arxiv.org.evil.example/abs/2608.13023']), ['arxiv:2608.13023']);
+});
 
 test('POST /api/submit stores submission with status submitted', async () => {
   const env = makeEnv();

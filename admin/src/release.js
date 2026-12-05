@@ -1,1 +1,1 @@
-export const ADMIN_RELEASE_TAG = 'admin-v2026.10.05.1-quota-deferral';
+export const ADMIN_RELEASE_TAG = 'admin-v2026.12.05.1-published-paper-guard';
