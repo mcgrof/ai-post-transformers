@@ -624,6 +624,9 @@ def _publish_site(config):
     print(f"{_c('35', '[Site]')} Feed: {_c('2', feed_url)}",
           file=sys.stderr)
 
+    from published_coverage import publish_index
+    publish_index(r2, root=project_root, feed_path=feed_path)
+
     print(f"\n{_c('32', 'Site published!')}", file=sys.stderr)
 
 

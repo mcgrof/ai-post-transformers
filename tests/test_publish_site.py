@@ -34,8 +34,13 @@ def publisher(monkeypatch, tmp_path):
         path.write_text("asset")
 
     feed_path = tmp_path / "podcasts/feed.xml"
+    feed_path.write_text("<rss><channel/></rss>")
     monkeypatch.setattr(rss, "generate_feed", lambda config: str(feed_path))
     class Client:
+        def put_object(self, **kwargs):
+            assert kwargs['Key'] == 'published-coverage.json'
+            return {}
+
         def get_paginator(self, operation):
             return self
 
@@ -96,6 +101,10 @@ def test_publisher_reuses_matching_variants_but_repairs_changed_objects(publishe
     digest = hashlib.md5(b"generated content", usedforsecurity=False).hexdigest()
 
     class Client:
+        def put_object(self, **kwargs):
+            assert kwargs["Key"] == "published-coverage.json"
+            return {}
+
         def get_paginator(self, operation):
             assert operation == "list_objects_v2"
             return self
@@ -179,6 +188,10 @@ def test_matching_episode_pages_and_aliases_are_reused(publisher, monkeypatch):
     digest = hashlib.md5(b"generated content", usedforsecurity=False).hexdigest()
 
     class Client:
+        def put_object(self, **kwargs):
+            assert kwargs["Key"] == "published-coverage.json"
+            return {}
+
         def get_paginator(self, operation):
             return self
 
