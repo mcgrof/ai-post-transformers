@@ -44,6 +44,34 @@ def digest(value):
     return hashlib.sha256(value).hexdigest()
 
 
+def release_summary(release):
+    """Keep discovery bounded; obtain tool schemas from the selected endpoint."""
+    fields = (
+        "paper_key",
+        "release_id",
+        "title",
+        "status",
+        "capability",
+        "endpoint",
+        "transport",
+        "auth",
+        "source_url",
+        "package_url",
+        "package_sha256",
+        "converter",
+        "converter_commit",
+        "code_repository",
+        "code_commit",
+        "limitations",
+        "last_successful_check",
+    )
+    return dict(
+        {key: release[key] for key in fields if key in release},
+        source_version_count=len(release.get("source_versions", [])),
+        tool_names=[tool["name"] for tool in release.get("tools", [])],
+    )
+
+
 def source_identity(value):
     """Identify a work without merging titles or discarding source versions."""
     value = value.strip()
@@ -1055,7 +1083,7 @@ class Corpus:
                 )
             ]
             releases = (
-                self.mcp_list(paper=key)["releases"]
+                self.mcp_list(paper=key, summaries=True)["releases"]
                 if row["visibility"] == "public"
                 else []
             )
@@ -1069,7 +1097,7 @@ class Corpus:
                 releases=releases,
             )
 
-    def mcp_list(self, *, paper=None, limit=None, offset=0):
+    def mcp_list(self, *, paper=None, limit=None, offset=0, summaries=False):
         with self.connection() as c:
             rows = c.execute(
                 "SELECT r.* FROM releases r JOIN papers p ON p.key=r.paper_key WHERE p.visibility='public'"
@@ -1111,6 +1139,8 @@ class Corpus:
                         paper_key=row["paper_key"],
                     )
                 )
+            if summaries:
+                releases = [release_summary(r) for r in releases]
             if limit is not None:
                 if not 1 <= limit <= 100 or not 0 <= offset <= 100000:
                     raise CorpusError(

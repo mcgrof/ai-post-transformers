@@ -139,7 +139,10 @@ def main(argv=None):
                 run_stdio(corpus, owner=owner, paper=args.paper)
                 return 0
             result = corpus.mcp_list(
-                paper=args.paper, limit=args.limit, offset=args.offset
+                paper=args.paper,
+                limit=args.limit,
+                offset=args.offset,
+                summaries=True,
             )
         elif args.command == "serve":
             import uvicorn

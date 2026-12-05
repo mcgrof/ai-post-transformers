@@ -57,7 +57,7 @@ TOOLS = {
         ),
     ),
     "aipt_read": (
-        "Read a retained document or section by its returned ID.",
+        "Read a retained document or section by its returned ID. sha256 hashes retained sections and locators; original_sha256 hashes downloaded source bytes when available.",
         schema(
             {
                 "document_id": TEXT,
@@ -197,7 +197,7 @@ def call(corpus, name, arguments, *, owner=None, paper=None, release_id=None):
     if paper:
         args["paper"] = paper
     args.setdefault("limit", 20)
-    return corpus.mcp_list(**args)
+    return corpus.mcp_list(summaries=True, **args)
 
 
 def server(corpus, *, owner=None, fixed_paper=None, dynamic=False):
@@ -438,16 +438,8 @@ def application(corpus):
                 limit=int(request.query_params.get("limit", "50")),
                 offset=int(request.query_params.get("offset", "0")),
                 paper=request.query_params.get("paper"),
+                summaries=True,
             )
-            for release in data["releases"]:
-                for key in (
-                    "source_versions",
-                    "paper_snapshot",
-                    "episode_snapshot",
-                    "validation",
-                    "method_validation",
-                ):
-                    release.pop(key, None)
             return JSONResponse(data)
         except (ValueError, CorpusError):
             return JSONResponse(

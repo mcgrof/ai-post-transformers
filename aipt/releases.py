@@ -99,7 +99,12 @@ def build_knowledge(corpus, identity):
     }
     release_id = "knowledge-" + digest(encoded(snapshot))[:16]
     existing = next(
-        (r for r in info["releases"] if r["release_id"] == release_id), None
+        (
+            r
+            for r in corpus.mcp_list(paper=key)["releases"]
+            if r["release_id"] == release_id
+        ),
+        None,
     )
     if existing:
         return existing

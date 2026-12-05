@@ -91,6 +91,14 @@ def test_release_keeps_its_source_version_after_corpus_update(tmp_path):
         visibility="public",
     )
     release = build_knowledge(c, key)
+    summary = c.paper(key)["releases"][0]
+    assert "paper_snapshot" not in summary
+    assert "source_versions" not in summary
+    assert summary["source_version_count"] == 1
+    assert (
+        build_knowledge(c, key)["source_versions"]
+        == release["source_versions"]
+    )
     c.put_document(
         "source",
         "source",
