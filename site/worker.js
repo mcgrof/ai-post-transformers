@@ -133,7 +133,14 @@ export default {
         duplex: 'half',
         redirect: 'manual',
       });
-      const response = await (env.AIPT_FETCH || fetch)(upstream);
+      let response;
+      try {
+        response = await (env.AIPT_FETCH || fetch)(upstream);
+      } catch {
+        return new Response('Library temporarily unavailable', {
+          status: 503, headers: {'Cache-Control': 'no-store'},
+        });
+      }
       const outputHeaders = new Headers(response.headers);
       outputHeaders.set('Cache-Control', 'no-store');
       return new Response(response.body, {status: response.status, headers: outputHeaders});

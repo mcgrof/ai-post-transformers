@@ -30,6 +30,15 @@ test('library stays unavailable without its configured origin', async () => {
   assert.equal(r.status, 503);
 });
 
+test('library origin failures return a bounded unavailable response', async () => {
+  const r = await worker.fetch(new Request('https://podcast.do-not-panic.com/aipt/mcp'), {
+    AIPT_ORIGIN: 'https://aipt-origin.podcast.do-not-panic.com',
+    AIPT_FETCH: async () => { throw new Error('origin not reachable'); },
+  });
+  assert.equal(r.status, 503);
+  assert.equal(r.headers.get('Cache-Control'), 'no-store');
+});
+
 
 class MockR2ObjectBody {
   constructor(body, size, httpMetadata = {}) {
