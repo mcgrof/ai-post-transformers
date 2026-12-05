@@ -115,37 +115,6 @@ export default {
       return new Response('Not found', { status: 404 });
     }
 
-    const aiptPath = key === 'aipt' || key === 'aipt/' ||
-      key === 'aipt/mcp' || key === 'aipt/catalog.json' ||
-      /^aipt\/api\/[a-z_]+$/.test(key) ||
-      /^papers\/[a-z0-9._-]+\/[a-zA-Z0-9._-]+\/mcp$/.test(key);
-    if (aiptPath) {
-      if (!env.AIPT_ORIGIN) {
-        return new Response('Library temporarily unavailable', { status: 503 });
-      }
-      const target = new URL(url.pathname + url.search, env.AIPT_ORIGIN);
-      const headers = new Headers(request.headers);
-      for (const name of ['authorization', 'cookie', 'host',
-        'cf-access-client-id', 'cf-access-client-secret']) headers.delete(name);
-      const upstream = new Request(target, {
-        method: request.method, headers,
-        body: ['GET', 'HEAD'].includes(request.method) ? undefined : request.body,
-        duplex: 'half',
-        redirect: 'manual',
-      });
-      let response;
-      try {
-        response = await (env.AIPT_FETCH || fetch)(upstream);
-      } catch {
-        return new Response('Library temporarily unavailable', {
-          status: 503, headers: {'Cache-Control': 'no-store'},
-        });
-      }
-      const outputHeaders = new Headers(response.headers);
-      outputHeaders.set('Cache-Control', 'no-store');
-      return new Response(response.body, {status: response.status, headers: outputHeaders});
-    }
-
     // Allowlist check
     if (!isAllowedPath(key)) {
       return new Response('Not found', { status: 404 });

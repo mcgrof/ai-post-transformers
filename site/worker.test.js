@@ -7,36 +7,18 @@ import worker, {
   IMMUTABLE_CACHE_CONTROL,
 } from './worker.js';
 
-test('library proxy preserves MCP requests and removes unrelated credentials', async () => {
-  let received;
-  const response = await worker.fetch(new Request(
-    'https://podcast.do-not-panic.com/papers/arxiv-2106.09685/methods-123/mcp', {
-      method: 'POST', body: '{"jsonrpc":"2.0","method":"initialize","id":1}',
-      headers: {'Content-Type':'application/json','Authorization':'private-token','Cookie':'session=private'},
-    }), {AIPT_ORIGIN:'https://aipt-origin.podcast.do-not-panic.com', AIPT_FETCH:async request => {
-      received = request;
-      return new Response('{"jsonrpc":"2.0","id":1,"result":{}}', {headers:{'Content-Type':'application/json'}});
-    }});
-  assert.equal(received.url, 'https://aipt-origin.podcast.do-not-panic.com/papers/arxiv-2106.09685/methods-123/mcp');
-  assert.equal(received.method, 'POST');
-  assert.equal(received.headers.get('Authorization'), null);
-  assert.equal(received.headers.get('Cookie'), null);
-  assert.match(await received.text(), /initialize/);
-  assert.equal(response.headers.get('Cache-Control'), 'no-store');
-});
-
-test('library stays unavailable without its configured origin', async () => {
-  const r = await worker.fetch(new Request('https://podcast.do-not-panic.com/aipt/mcp'), {});
-  assert.equal(r.status, 503);
-});
-
-test('library origin failures return a bounded unavailable response', async () => {
-  const r = await worker.fetch(new Request('https://podcast.do-not-panic.com/aipt/mcp'), {
-    AIPT_ORIGIN: 'https://aipt-origin.podcast.do-not-panic.com',
-    AIPT_FETCH: async () => { throw new Error('origin not reachable'); },
-  });
-  assert.equal(r.status, 503);
-  assert.equal(r.headers.get('Cache-Control'), 'no-store');
+test('public site never proxies MCP or library requests to a backend', async () => {
+  const env = {
+    AIPT_ORIGIN: 'https://unwanted-backend.example',
+    AIPT_FETCH: async () => { assert.fail('Must not contact a backend'); },
+  };
+  for (const path of ['/aipt/', '/aipt/mcp', '/aipt/catalog.json',
+    '/aipt/api/search?query=test', '/papers/arxiv-2106.09685/method-123/mcp']) {
+    for (const method of ['GET', 'POST']) {
+      const r = await worker.fetch(new Request('https://podcast.do-not-panic.com' + path, {method}), env);
+      assert.equal(r.status, 404);
+    }
+  }
 });
 
 
