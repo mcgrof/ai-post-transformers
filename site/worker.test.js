@@ -12,12 +12,32 @@ test('public site never proxies MCP or library requests to a backend', async () 
     AIPT_ORIGIN: 'https://unwanted-backend.example',
     AIPT_FETCH: async () => { assert.fail('Must not contact a backend'); },
   };
-  for (const path of ['/aipt/', '/aipt/mcp', '/aipt/catalog.json',
+  for (const path of ['/aipt/mcp',
     '/aipt/api/search?query=test', '/papers/arxiv-2106.09685/method-123/mcp']) {
     for (const method of ['GET', 'POST']) {
       const r = await worker.fetch(new Request('https://podcast.do-not-panic.com' + path, {method}), env);
       assert.equal(r.status, 404);
     }
+  }
+});
+
+test('paper catalog and downloads are served exclusively from R2', async () => {
+  const seen = [];
+  const env = { BUCKET: { get: async key => {
+    seen.push(key);
+    return { body: 'static', size: 6, writeHttpMetadata: h => h.set('Content-Type', 'text/html') };
+  }}, AIPT_FETCH: async () => assert.fail('No backend allowed') };
+  for (const [path, key] of [
+    ['/aipt/', 'aipt/index.html'],
+    ['/aipt/catalog.json', 'aipt/catalog.json'],
+    ['/aipt/papers/arxiv-2203.03466/method-abc/', 'aipt/papers/arxiv-2203.03466/method-abc/index.html'],
+    ['/aipt/packages/server.zip', 'aipt/packages/server.zip'],
+  ]) {
+    const response = await worker.fetch(new Request('https://podcast.do-not-panic.com' + path), env, {});
+    assert.equal(response.status, 200);
+    assert.equal(seen.at(-1), key);
+    const post = await worker.fetch(new Request('https://podcast.do-not-panic.com' + path, {method:'POST'}), env, {});
+    assert.equal(post.status, 404);
   }
 });
 

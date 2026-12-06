@@ -1307,8 +1307,9 @@ def generate_index(config, feed_path=None):
     )
 
     library_html = (
-        '<a href="/aipt/">Library</a>'
-        if config.get("aipt", {}).get("public_enabled", False)
+        '<a href="/aipt/">Paper tools</a>'
+        if (config.get("aipt", {}).get("catalog_enabled", False)
+            or config.get("aipt", {}).get("public_enabled", False))
         else ""
     )
 

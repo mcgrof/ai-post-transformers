@@ -10,7 +10,7 @@ def export_catalog(corpus):
     releases = [
         r
         for r in corpus.mcp_list()["releases"]
-        if r["status"] in ("live", "degraded")
+        if r["status"] in ("live", "degraded", "published")
     ]
     links = {}
     for release in releases:
@@ -23,11 +23,11 @@ def export_catalog(corpus):
                         "paper_key",
                         "release_id",
                         "title",
-                        "endpoint",
                         "status",
                         "capability",
                     )
                 }
+                | {"catalog_url": release.get("catalog_url")}
             )
     data = {
         "schema_version": 1,
@@ -42,7 +42,10 @@ def export_catalog(corpus):
 
 
 def page_catalog():
-    if not enabled() or not settings().get("public_enabled", False):
+    if not enabled() or not (
+        settings().get("catalog_enabled", False)
+        or settings().get("public_enabled", False)
+    ):
         return {}
     try:
         return json.loads(
@@ -63,10 +66,13 @@ def episode_links(slug, catalog):
     )
     seen, links = set(), []
     for release in releases:
-        if release["status"] != "live" or release["paper_key"] in seen:
+        if (
+            release["status"] not in {"live", "published"}
+            or release["paper_key"] in seen
+        ):
             continue
         seen.add(release["paper_key"])
-        url = "/aipt/?paper=" + release["paper_key"]
+        url = release.get("catalog_url") or "/aipt/?paper=" + release["paper_key"]
         links.append(
             '<a href="'
             + html.escape(url, quote=True)

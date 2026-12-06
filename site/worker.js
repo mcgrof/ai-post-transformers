@@ -21,6 +21,9 @@ const ALLOWED_EXACT_FILES = new Set([
   'sister-podcasts.html',
   'robots.txt',
   'favicon.ico',
+  'aipt/',
+  'aipt/index.html',
+  'aipt/catalog.json',
 ]);
 
 // Prefixes under which all objects are publicly served
@@ -35,6 +38,7 @@ const ALLOWED_PREFIXES = [
   'archive/',
   'uploaded-pdfs/',
   'aipt/packages/',
+  'aipt/papers/',
 ];
 
 // Prefixes that are always denied, even if they somehow match
@@ -109,6 +113,9 @@ export default {
     }
 
     let key = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      return new Response('Not found', { status: 404 });
+    }
 
     // Reject path traversal attempts
     if (key.includes('..') || key.includes('//')) {
@@ -118,6 +125,10 @@ export default {
     // Allowlist check
     if (!isAllowedPath(key)) {
       return new Response('Not found', { status: 404 });
+    }
+
+    if (key === 'aipt/' || /^aipt\/papers\/[^/]+\/[^/]+\/$/.test(key)) {
+      key += 'index.html';
     }
 
     // Rewrite bare year-month directory URLs to their index.html.

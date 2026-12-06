@@ -64,6 +64,8 @@ def release_summary(release):
         "code_commit",
         "limitations",
         "last_successful_check",
+        "catalog_url",
+        "docs_url",
     )
     return dict(
         {key: release[key] for key in fields if key in release},

@@ -22,6 +22,7 @@ STATES = {
     "live",
     "degraded",
     "retired",
+    "published",
 }
 CONNECTOR = '''"""Stdio connector for the immutable paper endpoint in manifest.json."""
 import asyncio
@@ -200,7 +201,9 @@ def register_lora(corpus, project):
     }
     manifest = {k: v for k, v in knowledge.items() if k not in excluded}
     manifest.update(
-        endpoint=f"{PUBLIC_ORIGIN}/papers/arxiv-2106.09685/{release_id}/mcp",
+        endpoint=None,
+        transport="stdio",
+        auth="local_process",
         capability="verified_operation",
         converter="Paper2Agent/Paper2MCP",
         converter_commit=CONVERTER_COMMIT,
