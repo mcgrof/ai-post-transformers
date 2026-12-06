@@ -424,6 +424,25 @@ def convert(job, directory, converter_root, *, timeout=10800):
         "/work/final.txt",
         "-",
     ]
+    # Disable pasta's automatic port forwarding in both directions. A build
+    # can fetch dependencies but cannot bind a listener on the host network.
+    args = [
+        "pasta",
+        "--quiet",
+        "--foreground",
+        "--config-net",
+        "-t",
+        "none",
+        "-u",
+        "none",
+        "-T",
+        "none",
+        "-U",
+        "none",
+        "--no-map-gw",
+        "--",
+        *args,
+    ]
     (directory / "prompt.txt").write_text(conversion_prompt(job))
     try:
         with (directory / "agent-events.jsonl").open("w") as log:

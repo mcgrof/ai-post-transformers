@@ -125,10 +125,12 @@ workflow consistency gate and checks the delivery hash and verifier identity.
 Packages need a redistributable source license and runnable usage demo.
 
 The unattended converter runs Codex with the configured subscription model
-and requires Linux, Bubblewrap, Git, uv, Python 3.13 and a Codex subscription
+and requires Linux, Bubblewrap, pasta, Git, uv, Python 3.13 and a Codex subscription
 login. API-key authentication is rejected for these builds. It runs
 inside a Bubblewrap filesystem namespace containing its workspace, system
-runtime and pinned converter. It receives no R2 keys, SSH files, operator
+runtime and pinned converter. A separate network namespace permits outbound
+connections with incoming and reverse port forwarding explicitly disabled.
+It receives no R2 keys, SSH files, operator
 research or private podcast content. Outbound access permits public code and
 dependency downloads. CPU-only work is limited to three hours per attempt;
 the service has an 8 GiB memory ceiling and two CPU cores. It starts no GPU
