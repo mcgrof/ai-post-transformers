@@ -47,6 +47,12 @@ def main(argv=None):
     )
     paper.add_argument("identity")
     commands.add_parser("status")
+    builds = commands.add_parser(
+        "builds", help="Inspect or retry local paper conversions"
+    )
+    builds.add_argument("action", choices=["list", "retry"], default="list", nargs="?")
+    builds.add_argument("job_id", nargs="?")
+    builds.add_argument("--build-dir", default=str(state_directory().parent / "builds"))
     commands.add_parser(
         "rebuild-index",
         help="Administrative index recovery from retained manifests",
@@ -126,6 +132,15 @@ def main(argv=None):
             )
         elif args.command == "status":
             result = corpus.status(owner)
+        elif args.command == "builds":
+            from .build_queue import BuildQueue
+
+            queue = BuildQueue(args.build_dir)
+            if args.action == "retry":
+                if not args.job_id:
+                    parser.error("builds retry requires a job ID")
+                queue.retry(args.job_id)
+            result = {"schema_version": 1, "jobs": queue.jobs()}
         elif args.command == "rebuild-index":
             result = corpus.rebuild_index()
         elif args.command == "sync":

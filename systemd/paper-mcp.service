@@ -1,0 +1,20 @@
+[Unit]
+Description=Build validated Paper2Agent MCP packages for public approvals
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/devel/ai-post-transformers
+EnvironmentFile=%h/.config/podcast-worker/env
+ExecStart=/usr/bin/flock -n -E 0 %t/paper-mcp.lock /bin/bash -lc 'source ~/.enhance-bash >/dev/null 2>&1 && exec .venv/bin/python scripts/run_paper_mcp_worker.py'
+TimeoutStartSec=12600
+KillMode=control-group
+MemoryMax=8G
+TasksMax=256
+CPUQuota=200%
+Nice=10
+UMask=0077
+
+[Install]
+WantedBy=default.target

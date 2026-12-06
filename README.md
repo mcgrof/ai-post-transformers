@@ -1,5 +1,10 @@
 # paper-feed
 
+Paper tools: [public catalog and demos](https://podcast.do-not-panic.com/aipt/)
+· [AIPT retrieval and Paper2Agent documentation](docs/aipt.md).
+Approved public podcasts queue source-backed MCP packages; downloads run
+locally over stdio after independent validation.
+
 Generate podcast episodes from AI research papers. Pass one or more
 PDF URLs and get a two-host conversational podcast with transcripts,
 subtitles, and episode cover art. Multiple PDFs produce a combined

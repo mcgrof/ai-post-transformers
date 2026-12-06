@@ -99,6 +99,7 @@ def make_job_record(
     job_id: str | None = None,
     created_at: str | None = None,
     requirements: dict | None = None,
+    visibility: str = "public",
 ) -> dict:
     created_at = created_at or iso_now()
     draft_stem = draft_stem or draft_stem_from_key(draft_key)
@@ -110,6 +111,8 @@ def make_job_record(
         "draft_stem": draft_stem,
         "title": title or (Path(draft_stem).name if draft_stem else draft_key),
         "state": "approved_for_publish",
+        "visibility": visibility,
+        "paper_mcp_requested": visibility == "public",
         "created_at": created_at,
         "updated_at": created_at,
         "approved_by_admin_id": approved_by_admin_id,

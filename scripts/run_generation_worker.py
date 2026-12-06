@@ -676,6 +676,7 @@ def _create_private_publish_job(*, draft_stem: str, sub: dict,
         title=title,
         approved_by_admin_id=owner,
         approved_by_name=owner,
+        visibility="private",
     )
     # Mark the job private + owner-scoped BEFORE saving. The runner's
     # dispatch checks job.visibility to route to process_private_job.

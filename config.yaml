@@ -107,7 +107,9 @@ image_generation:
     Professional tech-forward aesthetic.
 aipt:
   enabled: true
-  # Public links require a separately hosted service, never a local bridge.
+  # Public pages and downloads only; servers run locally over stdio.
+  catalog_enabled: true
+  build_on_approval: true
   public_enabled: false
 
 podcast:

@@ -5393,13 +5393,9 @@ async function reviewDraft(request, env) {
         key: draftKey,
         adminId: effectiveAdminId,
         adminName: effectiveAdminName,
+        visibility: 'private',
+        owner: effectiveAdminEmail,
       });
-      // Tag the publish job as private. owner MUST be the full email
-      // so gen-podcast's owner_token() derives the same storage prefix
-      // that the /private-podcasts page uses to list episodes.
-      job.visibility = 'private';
-      job.owner = effectiveAdminEmail;
-      await savePublishJob(env, job);
       // Advance linked submissions to private_saved
       await advanceLinkedSubmissions(env, key, 'private_saved', {
         adminId: effectiveAdminId,
@@ -6057,15 +6053,25 @@ async function advanceLinkedSubmissions(env, draftKey, targetStatus, { adminId, 
   return advanced;
 }
 
-async function createOrUpdatePublishJob(env, { key, adminId, adminName }) {
+async function createOrUpdatePublishJob(env, { key, adminId, adminName,
+  visibility = 'public', owner = null }) {
   const now = new Date().toISOString();
   const existing = await findLatestPublishJobForDraft(env, key, { summarize: false });
+  if (existing?.visibility === 'private' && visibility === 'public') {
+    throw new Error('Private podcasts must be regenerated for public publication');
+  }
 
   if (existing && ['publish_claimed', 'publish_running', 'publish_completed'].includes(existing.state)) {
+    if ((existing.visibility || 'public') !== visibility) {
+      throw new Error('An active publish job cannot change visibility');
+    }
     return existing;
   }
 
   if (existing) {
+    existing.visibility = visibility;
+    existing.owner = owner;
+    existing.paper_mcp_requested = visibility === 'public';
     existing.state = 'approved_for_publish';
     existing.approved_by_admin_id = adminId;
     existing.approved_by_name = adminName;
@@ -6099,6 +6105,9 @@ async function createOrUpdatePublishJob(env, { key, adminId, adminName }) {
     approvedByName: adminName,
     createdAt: now,
   });
+  job.visibility = visibility;
+  job.owner = owner;
+  job.paper_mcp_requested = visibility === 'public';
   appendPublishJobHistory(job, 'approved_for_publish', {
     admin_id: adminId,
     admin_name: adminName,

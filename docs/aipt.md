@@ -78,45 +78,92 @@ identity from a similar title or guessed file timestamp.
 The `aipt-sync` timer is separate from submission, editorial-queue and
 publish pickup. Search and MCP never run ingestion or conversion jobs.
 
-## MCP and paper releases
+## Paper2Agent and paper tools
 
-Configure local clients with `aipt --scope owner mcp serve`. The client
-starts the process and communicates over standard input and output; no
-inbound listener, public URL or tunnel is needed. Public HTTP endpoints
-are not deployed. Catalog endpoint URLs describe intended release targets,
-not currently available services.
-The shared `aipt` skill supplies the agent entry point; invocation syntax
-depends on the client.
+AIPT combines retained-paper retrieval with Paper2Agent conversion. It does
+not embed the Paperclip/GXL backend. Paper2Agent turns selected operations
+from official research code into Model Context Protocol (MCP) tools that
+an agent client can call. Each paper has its own installable server package.
 
-The corpus exposes search, bounded reads, saved-result pagination, grep,
-paper metadata, status and paper-server discovery. Individual paper routes
-use `/papers/PAPER_KEY/RELEASE/mcp` on the same origin. Their document lists
-are pinned to the release and recheck current visibility on every read.
-The catalog is paginated and does not load every paper's tool schema into
-an agent session.
+The public [Paper tools catalog](https://podcast.do-not-panic.com/aipt/)
+links ZIP downloads, source revisions, usage guides and tested demos.
+Servers run on the recipient's computer over standard input and output
+(stdio). The public website serves static files from R2. It has no HTTP
+MCP endpoint, backend proxy, tunnel or connection to the operator's hosts.
+`aipt.public_enabled` remains false; `catalog_enabled` controls static links.
 
-Knowledge-only releases provide retained evidence and links, without
-executing a scientific method. Executable releases name their actual
-upstream symbol, pinned code, dependencies, tested input limits and
-validation evidence. The first operation applies supplied LoRA factors
-through Microsoft's official CPU linear layer. It does not train a model
-or reproduce the paper's accuracy benchmarks.
+`aipt mcp list --paper PAPER_KEY --json` discovers admitted packages.
+`published` means a validated package is available to download, not a
+running HTTP service. `package_ready` is validated but not yet distributed.
+Blocked builds explain missing source, license, data or runtime support;
+only papers with no meaningful executable method are skipped. A useful
+utility from a research repository is documented at that narrow scope;
+it does not establish reproduction of the whole paper or its benchmarks.
 
-Paper2MCP conversion uses Paper2Agent revision
-`8c2d059165ef8cdcb70dbea76655b9c2b55b38e6`, including source execution,
-fresh independent verification, clean-runtime and extracted-package checks.
-The native knowledge connector is labeled separately. New executable
-operations need their own validated wrapper and isolated runtime binding.
-Search never installs upstream packages or starts those builds.
+Local evidence retrieval remains available through
+`aipt --scope owner mcp serve`. It starts no inbound listener. Search never
+installs upstream code, starts conversions or executes scientific methods.
 
-`scripts/aipt_publish.py` builds, uploads, validates and exports knowledge
-releases. Repeated builds reuse unchanged paper inputs. A release becomes
-live only after real HTTP initialization, discovery and source reads.
-Candidate, blocked, package-ready, live, degraded and retired states remain
-distinct. Failed checks do not make a package a working endpoint.
+## Approval-driven builds
 
-`aipt serve` provides a loopback HTTP helper for transport testing. It is
-not installed as a persistent service. The podcast site worker serves
-public objects and never forwards MCP or library requests to a backend.
-Downloaded standalone tools run on the recipient's machine. Public hosting
-would require a separate deployment and isolation review.
+Public podcast approval records `paper_mcp_requested` in the same saved
+publish job. The separate `paper-mcp.timer` picks up this intent from the
+existing local submission/publish queue every five minutes. Podcast
+publication does not wait for conversion. Private podcasts and personal
+private drafts are excluded. Old approvals without the intent field do
+not trigger a surprise backfill of the entire catalog.
+
+One durable build is shared by approvals for the same primary paper URL,
+source version and converter policy. Descriptions and their bibliography
+are not paper inputs. Paper2Agent is pinned to revision
+`8c2d059165ef8cdcb70dbea76655b9c2b55b38e6`.
+The conversion follows its actual multi-agent stages: scanner/environment,
+source execution, implementation, fresh independent scientific verification,
+MCP calls in development and separate clean environments, then installation
+and calls from the extracted ZIP. The parent independently reruns the
+workflow consistency gate and checks the delivery hash and verifier identity.
+Packages need a redistributable source license and runnable usage demo.
+
+The unattended converter runs Codex with the configured subscription model
+and requires Linux, Bubblewrap, Git, uv, Python 3.13 and a Codex subscription
+login. API-key authentication is rejected for these builds. It runs
+inside a Bubblewrap filesystem namespace containing its workspace, system
+runtime and pinned converter. It receives no R2 keys, SSH files, operator
+research or private podcast content. Outbound access permits public code and
+dependency downloads. CPU-only work is limited to three hours per attempt;
+the service has an 8 GiB memory ceiling and two CPU cores. It starts no GPU
+jobs, paid API jobs or new infrastructure. Unsupported requirements produce
+an explicit blocked outcome rather than a fabricated implementation.
+
+Public distribution requires that a currently approved episode actually
+appears in the public feed. Packages upload before their catalog links.
+A pending site refresh persists across failures and shares the regular
+podcast worker's lock. Revoked or private approvals do not authorize new
+public links. The catalog includes specific blockers so missing tools do
+not appear as unexplained broken endpoints.
+
+```sh
+aipt builds list --json
+aipt builds retry JOB_ID --json
+python scripts/run_paper_mcp_worker.py --intake-only
+python scripts/run_paper_mcp_worker.py --publish-only
+```
+
+Builds, reports, dependency environments and curated ZIPs live outside Git
+under `~/.local/state/ai-post-transformers/aipt/builds`. Failed builds
+require explicit retry; at most three interrupted lease recoveries run
+automatically. Disable new builds with `aipt.build_on_approval: false` and
+stop `paper-mcp.timer`. Public static packages continue to work locally.
+
+Install the source-controlled units after configuring the existing podcast
+worker environment and the pinned Paper2Agent checkout:
+
+```sh
+install -m 644 systemd/paper-mcp.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now paper-mcp.timer
+```
+
+Run `make test-publish` and the AIPT tests before changing these approval,
+admission or distribution paths. Keep the preserved legacy RSS catalog and
+all generated podcast runtime state outside source commits.

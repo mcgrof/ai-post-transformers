@@ -3394,6 +3394,7 @@ test('POST /api/review approve advances linked submission to approved_for_publis
   );
   const body = await response.json();
   assert.equal(body.success, true);
+  assert.equal(body.publish_job.paper_mcp_requested, true);
 
   // The linked submission must have advanced to approved_for_publish.
   const subRaw = env.ADMIN_BUCKET.objects.get(
@@ -3764,7 +3765,24 @@ test('POST /api/review save_private creates private publish job', async () => {
   assert.equal(body.action, 'save_private');
   assert.ok(body.publish_job);
   assert.equal(body.publish_job.visibility, 'private');
+  assert.equal(body.publish_job.paper_mcp_requested, false);
   assert.equal(body.publish_job.owner, 'owner-1');
+});
+
+test('public approval cannot promote an existing private podcast', async () => {
+  const env = makeEnv({admin: {
+    'publish-jobs/private.json': {
+      job_id:'private', draft_key:'drafts/private.mp3', visibility:'private',
+      state:'approved_for_publish', created_at:'2026-12-01T00:00:00Z', owner:'owner-1',
+    },
+  }});
+  const response = await worker.fetch(new Request('https://admin.test/api/review', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({key:'drafts/private.mp3', action:'approve', adminId:'owner-1'}),
+  }), env, {});
+  const body = await response.json();
+  assert.match(body.error, /must be regenerated/);
+  assert.equal(JSON.parse(env.ADMIN_BUCKET.objects.get('publish-jobs/private.json')).visibility, 'private');
 });
 
 test('GET /api/private-podcasts returns only owner-scoped episodes', async () => {
