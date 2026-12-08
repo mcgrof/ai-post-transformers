@@ -23,6 +23,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
+from html import unescape
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -62,7 +63,9 @@ def _parse_episode_html(html, slug):
 
     # Title: <h1>...</h1>
     m = re.search(r"<h1[^>]*>(.*?)</h1>", html, re.DOTALL)
-    meta["title"] = re.sub(r"<[^>]+>", "", m.group(1)).strip() if m else slug
+    meta["title"] = unescape(
+        re.sub(r"<[^>]+>", "", m.group(1)).strip()
+    ) if m else slug
 
     # Date: <div class="ep-date">...</div>
     m = re.search(r'class="ep-date"[^>]*>(.*?)</div>', html, re.DOTALL)
