@@ -258,8 +258,10 @@ make publish-site                 # upload queue + site to R2
 
 The queue is published at
 https://podcast.do-not-panic.com/queue.html with a companion
-RSS feed at `queue.xml`. Each paper shows a score breakdown on
-hover explaining how it ranked.
+RSS feed at `queue.xml`. Search the queue by title, author or
+[research label](docs/research-queue.md). Each refresh checks
+for cross-model KV cache sharing and possible small random reads
+before the editorial shortlist. These labels leave rankings unchanged.
 
 ### Editorial Queue Pipeline
 

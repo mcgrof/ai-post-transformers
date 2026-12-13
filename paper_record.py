@@ -94,6 +94,11 @@ class PaperRecord:
     added: str = ""
     issue_number: Optional[int] = None
 
+    # Independent of editorial badges, rankings and review prompts.
+    arxiv_id_versioned: str = ""
+    labels: List[str] = field(default_factory=list)
+    research: dict = field(default_factory=dict)
+
     @classmethod
     def from_paper_dict(cls, d):
         """Convert a source paper dict into a PaperRecord.
@@ -121,6 +126,9 @@ class PaperRecord:
         rec.source = d.get("source", "digest")
         rec.added = d.get("added", "")
         rec.issue_number = d.get("issue_number")
+        rec.arxiv_id_versioned = d.get("arxiv_id_versioned", "")
+        rec.labels = list(d.get("labels", []))
+        rec.research = d.get("research", {})
         return rec
 
     def to_dict(self):

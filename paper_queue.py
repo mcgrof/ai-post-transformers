@@ -25,6 +25,7 @@ from sources.arxiv_source import fetch_arxiv_papers, fetch_arxiv_papers_extended
 from sources.hf_daily import fetch_hf_daily_papers
 from sources.semantic import enrich_papers
 from sources.social_signals import fetch_social_signals
+from research_queue import add_research_rss, classify_queue, write_snapshot
 
 
 # --- Colored terminal output ---
@@ -138,6 +139,7 @@ def run_queue(config):
                  "from GitHub Issues")
 
     from aipt.ingest import best_effort, harvest
+    papers = [p for p in papers if p.get("visibility", "public") == "public"]
     best_effort(harvest, papers)
 
     # Remove already-covered papers
@@ -146,11 +148,11 @@ def run_queue(config):
     _log("[Queue]", f"{_c('bold', str(len(papers)))} candidates "
          f"({before - len(papers)} excluded)")
 
+    base = Path(__file__).parent
     if not papers:
+        write_snapshot(classify_queue([]), base / "queue" / "research.json")
         _log("[Queue]", "No new papers to queue.", "yellow")
         return
-
-    base = Path(__file__).parent
 
     if editorial_enabled:
         _run_editorial_queue(scorer, papers, config, date_str, base,
@@ -164,7 +166,8 @@ def run_queue(config):
 
 
 def _run_legacy_queue(scorer, papers, config, date_str, base):
-    """Original single-score pipeline (unchanged)."""
+    """Original single-score pipeline."""
+    snapshot = classify_queue(papers)
     papers = scorer.score_papers(papers)
     top_n = config.get("queue", {}).get("top_n", 30)
     top_papers = papers[:top_n]
@@ -174,8 +177,9 @@ def _run_legacy_queue(scorer, papers, config, date_str, base):
         p.setdefault("source", "digest")
 
     _write_queue_yaml(top_papers, base / "queue.yaml")
-    generate_queue_feed(top_papers, config)
+    generate_queue_feed(top_papers, config, snapshot)
     generate_queue_html(top_papers, config)
+    write_snapshot(snapshot, base / "queue" / "research.json")
     _log("[Queue]",
          f"{_c('green', str(len(top_papers)))} papers queued (legacy)")
 
@@ -184,6 +188,9 @@ def _run_editorial_queue(scorer, papers, config, date_str, base,
                          social_signals=None):
     """Two-pass editorial pipeline with dual lenses."""
     from llm_reviewer import LLMReviewer
+
+    # Discover workflows before editorial limits can exclude useful papers.
+    snapshot = classify_queue(papers)
 
     # First pass: editorial scoring (with social signals)
     records = scorer.score_papers(papers, social_signals=social_signals)
@@ -213,8 +220,9 @@ def _run_editorial_queue(scorer, papers, config, date_str, base,
     # Write outputs
     write_queue_json(sections, records, base / "queue.json")
     _write_queue_yaml_v2(sections, base / "queue.yaml")
-    generate_queue_feed_v2(sections, config)
+    generate_queue_feed_v2(sections, config, snapshot)
     generate_queue_html_v2(sections, config)
+    write_snapshot(snapshot, base / "queue" / "research.json")
 
     total = sum(len(v) for v in sections.values())
     _log("[Queue]",
@@ -431,6 +439,9 @@ def _write_queue_yaml_v2(sections, path):
                 "memory_score": round(r.memory_score, 4),
                 "status": r.status,
                 "badges": r.badges,
+                "labels": r.labels,
+                "research": r.research,
+                "arxiv_id_versioned": r.arxiv_id_versioned,
             })
         data[section_name] = entries
 
@@ -516,6 +527,11 @@ def _fetch_arxiv_meta(arxiv_id):
         if a.find("atom:name", ns) is not None
     ]
     published_el = entry.find("atom:published", ns)
+    # Preserve the revision returned for a GitHub paper submission.
+    source = entry.findtext("atom:id", "", ns)
+    if not re.fullmatch(r"https?://arxiv\.org/abs/" + re.escape(arxiv_id)
+                        + r"v[1-9]\d*", source):
+        source = f"http://arxiv.org/abs/{arxiv_id}"
 
     return {
         "arxiv_id": arxiv_id,
@@ -523,7 +539,7 @@ def _fetch_arxiv_meta(arxiv_id):
         "authors": authors,
         "abstract": abstract_el.text.replace("\n", " ").strip() if abstract_el is not None else "",
         "categories": [],
-        "arxiv_url": f"http://arxiv.org/abs/{arxiv_id}",
+        "arxiv_url": source,
         "published": published_el.text if published_el is not None else "",
     }
 
@@ -564,6 +580,9 @@ def _write_queue_yaml(papers, path):
             "score_reason": p.get("score_reason", ""),
             "source": p.get("source", "digest"),
             "added": p.get("added", ""),
+            "labels": p.get("labels", []),
+            "research": p.get("research", {}),
+            "arxiv_id_versioned": p.get("arxiv_id_versioned", ""),
         })
 
     with open(path, "w") as f:
@@ -573,7 +592,7 @@ def _write_queue_yaml(papers, path):
          f"({len(entries)} papers)", "blue")
 
 
-def generate_queue_feed(papers, config):
+def generate_queue_feed(papers, config, snapshot=None):
     """Generate RSS 2.0 feed at podcasts/queue.xml."""
     show = config.get("spotify", {}).get("show", {})
     show_title = show.get("title", "AI Post Transformers")
@@ -618,6 +637,8 @@ def generate_queue_feed(papers, config):
         guid = ET.SubElement(item, "guid", isPermaLink="false")
         guid.text = p["arxiv_id"]
 
+    if snapshot is not None:
+        add_research_rss(rss, snapshot)
     feed_path = Path(__file__).parent / "podcasts" / "queue.xml"
     feed_path.parent.mkdir(parents=True, exist_ok=True)
     tree = ET.ElementTree(rss)
@@ -685,6 +706,9 @@ def generate_queue_html(papers, config):
         if source == "github-issue":
             issue_num = p.get("issue_number", "")
             source_badge = f' <span class="badge">#{issue_num}</span>'
+
+        for label in p.get("labels", []):
+            source_badge += f' <span class="badge">{html.escape(label)}</span>'
 
         # Break score_reason into labeled parts for the tooltip
         reason_parts = p.get("score_reason", "").split("; ")
@@ -1151,7 +1175,7 @@ tr:hover {{ background: #1c1c1c; }}
 # Editorial v2 output generators
 # ---------------------------------------------------------------
 
-def generate_queue_feed_v2(sections, config):
+def generate_queue_feed_v2(sections, config, snapshot=None):
     """Generate RSS 2.0 feed with section info, badges, dual scores."""
     show = config.get("spotify", {}).get("show", {})
     show_title = show.get("title", "AI Post Transformers")
@@ -1192,13 +1216,16 @@ def generate_queue_feed_v2(sections, config):
             abstract = rec.abstract
             if len(abstract) > 500:
                 abstract = abstract[:497] + "..."
+            # Keep both fields present for strict RSS readers after a
+            # missing or unsuccessful editorial review.
+            status = (rec.status or "").strip() or "Unreviewed"
+            rationale = (rec.why_now or "").strip() or "No editorial reason recorded."
             desc_parts = [abstract]
             desc_parts.append(
                 f"\nPublic: {rec.public_interest_score:.3f} | "
                 f"Memory: {rec.memory_score:.3f} | "
-                f"Status: {rec.status}")
-            if rec.why_now:
-                desc_parts.append(f"Why now: {rec.why_now}")
+                f"Status: {status}")
+            desc_parts.append(f"Why now: {rationale}")
             ET.SubElement(item, "description").text = (
                 "\n".join(desc_parts))
 
@@ -1217,6 +1244,8 @@ def generate_queue_feed_v2(sections, config):
             guid.text = rec.arxiv_id
             total += 1
 
+    if snapshot is not None:
+        add_research_rss(rss, snapshot)
     feed_path = Path(__file__).parent / "podcasts" / "queue.xml"
     feed_path.parent.mkdir(parents=True, exist_ok=True)
     tree = ET.ElementTree(rss)
@@ -1510,7 +1539,9 @@ def generate_queue_html_v2(sections, config):
         "deferred": [_record_to_jsonable(r) for r in sections.get("deferred", [])],
         "out_of_scope": [_record_to_jsonable(r) for r in sections.get("out_of_scope", [])],
     }
-    queue_json = json.dumps(slim_sections, ensure_ascii=False)
+    # Keep embedded metadata inside the script even for literal </script> text.
+    queue_json = json.dumps(slim_sections, ensure_ascii=False).replace(
+        "<", "\\u003c")
 
     # NB: pass replacement as a lambda. re.subn treats backslashes in
     # a string replacement as backreferences (\1, \2, ...) and silently

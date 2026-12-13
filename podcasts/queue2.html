@@ -54,6 +54,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sa
 .paper-detail p { font-size: 0.8rem; color: #aaa; line-height: 1.45; }
 .paper-authors { font-size: 0.75rem; color: #777; }
 .paper-badges { margin-top: 0.4rem; display: flex; gap: 0.3rem; flex-wrap: wrap; }
+.research-label { font-size: 0.72rem; color: #89cfc6; margin-right: 0.7rem; }
 .badge { background: #2a2a3a; border-radius: 3px; padding: 0.1rem 0.35rem; font-size: 0.65rem; color: #888; }
 
 .paper.hidden { display: none; }
@@ -83,7 +84,7 @@ footer a:hover { color: #ccc; }
 </div>
 
 <div class="search-wrap">
-  <input type="text" id="search" placeholder="Search papers…" autocomplete="off">
+  <input type="text" id="search" placeholder="Search papers, authors or labels…" autocomplete="off">
 </div>
 
 <div class="tabs" id="tabs"></div>
@@ -150,14 +151,17 @@ function renderTabs() {
 function renderPaper(paper, idx) {
   const score = getScore(paper);
   const authors = (paper.authors || []).slice(0, 3).join(', ') + (paper.authors && paper.authors.length > 3 ? ' et al.' : '');
+  const labels = paper.labels || [];
+  const topics = labels.map(label => '<span class="research-label">' + escapeHtml(label) + '</span>').join('');
   const badges = (paper.badges || []).map(b => '<span class="badge">' + escapeHtml(b) + '</span>').join('');
   
-  return '<div class="paper" data-idx="' + idx + '" data-search="' + escapeHtml((paper.title + ' ' + authors).toLowerCase()) + '">' +
+  return '<div class="paper" data-idx="' + idx + '" data-search="' + escapeHtml([paper.title, authors, ...labels].join(' ').toLowerCase()) + '">' +
     '<div class="paper-header" onclick="toggleDetail(this)">' +
       '<div class="paper-score ' + scoreClass(score) + '">' + score.toFixed(2) + '</div>' +
       '<div class="paper-main">' +
         '<div class="paper-title"><a href="' + escapeHtml(paper.url) + '" target="_blank" onclick="event.stopPropagation()">' + escapeHtml(paper.title) + '</a></div>' +
         '<div class="paper-hook">' + escapeHtml(paper.one_sentence_episode_hook || '') + '</div>' +
+        topics +
       '</div>' +
       '<div class="paper-date">' + formatDate(paper.published_at) + '</div>' +
     '</div>' +
