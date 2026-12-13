@@ -8,7 +8,7 @@ a device request size, or an actual measured amplification factor.
 import re
 import unicodedata
 
-VERSION = "research-rules-v1"
+VERSION = "research-rules-v2"
 KV = "kv cache sharing"
 SMALL = "small random reads"
 
@@ -32,7 +32,10 @@ _TRANSFER = (
 
 
 def _sharing(text):
-    if _has(text, r"kv ?lingo|droid ?speak|rare ?cache|swarm telepathy"):
+    if _has(
+        text,
+        r"kv ?lingo|droid ?speak|rare ?cache|swarm telepathy|cachebridge|mixture of translators",
+    ):
         return ["Known cross-model cache method mentioned. Check the new contribution."]
     if not _has(text, _CACHE):
         return []
@@ -40,6 +43,8 @@ def _sharing(text):
         _has(text, r"sender|source model|draft model|teacher model")
         and _has(text, r"receiver|target model|verifier|student model")
     )
+    if _has(text, r"full head mapping|cache bridge"):
+        return ["Head mapping or cache bridge with KV state. Check model pairs."]
     if handoff and _has(text, _TRANSFER):
         return ["Cache reuse or transformation with a model handoff."]
     # A translator can be the only handoff cue in a short title.
@@ -68,6 +73,17 @@ def _small_request(text):
     for match in _SIZE.finditer(text):
         size = float(match[1]) * (1024 if match[2].startswith("k") else 1)
         near = text[max(0, match.start() - 48) : match.end() + 48]
+        # 7B and 70B typically count model parameters. Require a direct
+        # association with a data unit for the ambiguous single-letter suffix.
+        if match[2] == "b" and not (
+            re.match(
+                r" *(?:" + _LOCAL + r"|i/o|chunks?|blocks?)\b", text[match.end() :]
+            )
+            or re.search(
+                r"\b(?:" + _LOCAL + r") (?:of |size )?$", text[: match.start()]
+            )
+        ):
+            continue
         if 0 < size < 4096 and _has(near, _LOCAL):
             return f"Possible sub-page intent ({match[0]}). Check complete record size."
     if _has(text, r"sub (?:4 ?ki?b|4096 bytes?|page)|(?:small|tiny) random reads?"):
