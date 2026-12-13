@@ -1,7 +1,8 @@
 # paper-feed
 
 Paper tools: [public catalog and demos](https://podcast.do-not-panic.com/aipt/)
-· [AIPT retrieval and Paper2Agent documentation](docs/aipt.md).
+· [AIPT retrieval and Paper2Agent documentation](docs/aipt.md)
+· [Cross-model KV sharing](docs/aipt.md#cross-model-kv-sharing).
 Approved public podcasts queue source-backed MCP packages; downloads run
 locally over stdio after independent validation.
 

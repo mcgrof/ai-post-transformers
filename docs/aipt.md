@@ -82,7 +82,7 @@ publish pickup. Search and MCP never run ingestion or conversion jobs.
 
 AIPT combines retained-paper retrieval with Paper2Agent conversion. It does
 not embed the Paperclip/GXL backend. Paper2Agent turns selected operations
-from official research code into Model Context Protocol (MCP) tools that
+from research code into Model Context Protocol (MCP) tools that
 an agent client can call. Each paper has its own installable server package.
 
 The public [Paper tools catalog](https://podcast.do-not-panic.com/aipt/)
@@ -169,3 +169,103 @@ systemctl --user enable --now paper-mcp.timer
 Run `make test-publish` and the AIPT tests before changing these approval,
 admission or distribution paths. Keep the preserved legacy RSS catalog and
 all generated podcast runtime state outside source commits.
+
+## Cross-model KV sharing
+
+The [KNLP server](https://github.com/mcgrof/knlp/tree/main/research/kv_sharing)
+owns algorithm implementations, controls and GPU evaluation. AIPT packages
+one evaluated algorithm per paper. Editorial discovery can therefore start
+research before a draft exists. Podcast publication keeps its own schedule.
+
+1. Both queue refresh modes use the shared [research labels](research-queue.md)
+   before ranking. Consume `kv cache sharing` in `queue/research.json`,
+   including dual matches and papers outside the shortlist. Known IDs and
+   title cues take priority. The local `queue.kv-sharing.json` sidecar
+   remembers IDs when drafts leave the queue. Legacy sectioned queues
+   without annotations use the same classifier. A match needs review.
+2. Run the same scan on demand with the command below. Set
+   `AIPT_KNLP_ROOT` to include known paper IDs from KNLP's catalog.
+   Read the primary paper, check related methods and confirm that two
+   different models reuse cache state. A storage transfer, cross-layer
+   sharing or a same-model prefix hit alone does not qualify.
+3. Test the implementation in KNLP. Use a held-out, paired GPU run and
+   export its public evidence. A negative result is useful evidence.
+4. On public approval the MCP worker leaves candidates in `waiting_knlp`
+   until the operator index identifies a ready revision. A later intake
+   wakes the same job. Ready KNLP packages take precedence over ordinary
+   queued builds. No waiting job occupies a conversion lease.
+5. The worker verifies the local evidence hash and identity, archives
+   the pinned source and builds just the selected method. Paper2Agent
+   independently verifies the source, license, installation and MCP calls.
+   The final ZIP must preserve the complete staged file hashes, tool list
+   and successful algorithm discovery and verification cases. Distribution
+   still requires current approval and a public feed entry.
+
+```sh
+export AIPT_KNLP_ROOT=/absolute/path/to/knlp
+python -m aipt.kv_sharing scan queue/research.json
+```
+
+### Operator index
+
+Configure `AIPT_KNLP_INDEX` and `AIPT_KNLP_ROOT` in the MCP worker's
+environment. Keep the JSON index outside the repositories. Its entries
+authorize local code execution from specific KNLP revisions. Restrict
+writes to trusted reviewers or automation. Never copy build instructions
+or bindings from paper metadata. Example with placeholders follows.
+
+```json
+{
+  "schema_version": 1,
+  "papers": {
+    "2609.00891": {
+      "status": "ready",
+      "algorithm": "cache_bridge",
+      "knlp_commit": "<40 lowercase hex digits>",
+      "evidence_url": "https://knlp.io/path/to/public-evidence.json",
+      "evidence_sha256": "<64 lowercase hex digits>"
+    }
+  }
+}
+```
+
+Use `{"status":"pending"}` during investigation or
+`{"status":"unrelated"}` to release a false positive to ordinary conversion.
+The paper key is the unversioned arXiv ID. Optional `version` and
+`fingerprint` come from the scan. A different explicit version waits for
+review. The scan surfaces changed versions and metadata for reassessment.
+The approved URL and converter policy continue to define the build identity.
+
+From the pinned KNLP checkout, run
+`python -m research.kv_sharing --state "$STATE" evidence "$RUN_ID" --out "$INDEX_DIR"`.
+Place the index in this directory alongside the exported
+`<evidence_sha256>.json`. Publish that same reviewed file at the public URL.
+Keep raw runs, machine paths, credentials and operator profiles out of the
+package. The local digest check trusts the reviewed index. The independent
+converter checks the public evidence and records the implementation scope.
+
+### Offline package check
+
+Run these commands from AIPT with the two environment variables set and a
+fresh destination. The client uses `requirements-aipt.txt`. The server uses
+a separate environment matching its SDK requirements.
+
+```sh
+work=$(mktemp -d)
+python -m aipt.kv_sharing stage 2609.00891 "$work/knlp"
+python -m venv "$work/runtime"
+"$work/runtime/bin/python" -m pip install -r "$work/knlp/requirements.txt"
+python -m aipt.kv_sharing probe "$work/knlp" --python "$work/runtime/bin/python"
+```
+
+The probe starts the trusted server over stdio, checks the nine v1 tools,
+verifies the selected adapter and rejects a missing algorithm. It launches
+no GPU work. A missing report, stale digest or changed ZIP fails admission.
+Correct the underlying issue and retry failed jobs with `aipt builds retry`.
+
+Local build records include `kv_usage` with stage, conversion and admission
+elapsed seconds, plus token counts emitted by completed agent turns.
+Missing counts are unknown. Cached input is part of input. Keep billing,
+GPU hours and cost attribution in the operator's own accounting. The
+public catalog exposes the algorithm, revision and evidence reference
+after admission, without worker usage or log data.

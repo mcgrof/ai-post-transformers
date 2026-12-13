@@ -25,6 +25,7 @@ from sources.arxiv_source import fetch_arxiv_papers, fetch_arxiv_papers_extended
 from sources.hf_daily import fetch_hf_daily_papers
 from sources.semantic import enrich_papers
 from sources.social_signals import fetch_social_signals
+from aipt.kv_sharing import snapshot as remember_kv
 from research_queue import add_research_rss, classify_queue, write_snapshot
 
 
@@ -150,7 +151,9 @@ def run_queue(config):
 
     base = Path(__file__).parent
     if not papers:
-        write_snapshot(classify_queue([]), base / "queue" / "research.json")
+        snapshot = classify_queue([])
+        write_snapshot(snapshot, base / "queue" / "research.json")
+        remember_kv(snapshot, base)
         _log("[Queue]", "No new papers to queue.", "yellow")
         return
 
@@ -168,6 +171,7 @@ def run_queue(config):
 def _run_legacy_queue(scorer, papers, config, date_str, base):
     """Original single-score pipeline."""
     snapshot = classify_queue(papers)
+    remember_kv(snapshot, base)
     papers = scorer.score_papers(papers)
     top_n = config.get("queue", {}).get("top_n", 30)
     top_papers = papers[:top_n]
@@ -191,6 +195,7 @@ def _run_editorial_queue(scorer, papers, config, date_str, base,
 
     # Discover workflows before editorial limits can exclude useful papers.
     snapshot = classify_queue(papers)
+    remember_kv(snapshot, base)
 
     # First pass: editorial scoring (with social signals)
     records = scorer.score_papers(papers, social_signals=social_signals)

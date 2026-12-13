@@ -57,7 +57,14 @@ def catalog(queue, corpus, published, converter_root, python):
             evidence=job.get("evidence", []),
             episodes=[{k: a[k] for k in ("title", "url")} for a in approvals],
         )
+        if job["state"] == "waiting_knlp":
+            entry.update(
+                reason="Awaiting a tested cross-model KV implementation",
+                reason_code="knlp_pending",
+            )
         if job["state"] in {"package_ready", "published"}:
+            if job.get("kv_sharing"):
+                entry["kv_sharing"] = job["kv_sharing"]
             result = admit(
                 job["project"],
                 Path(converter_root) / "skills/paper2agent/paper2mcp",
@@ -159,7 +166,7 @@ def catalog(queue, corpus, published, converter_root, python):
             "<h1>Paper tools</h1>"
             "<p>Run tools from podcast papers in your own MCP client. Download a validated "
             "stdio package and follow its demo. These servers run locally on your computer.</p>"
-            "<p>Each package wraps a stated part of the official code, checked against the "
+            "<p>Each package identifies its implementation and scope, checked against the "
             "source and tested after a clean installation. No hosted MCP endpoint is provided.</p>"
             '<p><a href="/aipt/catalog.json">Machine-readable catalog</a></p>'
             + "".join(cards),

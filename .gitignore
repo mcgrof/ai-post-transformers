@@ -10,6 +10,7 @@ __pycache__/
 papers.db
 queue/
 queue.yaml
+queue.kv-sharing.json
 output/
 # Generated feed/queue output — but queue2.html is a source template
 # read by generate_queue_html_v2(), so it must stay in the repo.

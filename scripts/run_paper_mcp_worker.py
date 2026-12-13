@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT))
 from aipt.build_queue import BuildQueue
 from aipt.config import enabled, settings, state_directory
 from aipt.factory import build_one, intake, refresh_approvals
+from aipt.kv_sharing import seen
 from aipt.package_catalog import publish_catalog
 from aipt.store import Corpus
 from scripts.queue_store import SQLiteQueueStore
@@ -77,7 +78,9 @@ def main(argv=None):
     # The regular podcast worker owns the R2 bridge; this worker never modifies
     # submission/publish-job leases and never competes for that work.
     jobs = SQLiteQueueStore(args.queue_db).list_jobs()
-    enqueued = intake(queue, jobs, episode_rows(args.project_root))
+    enqueued = intake(
+        queue, jobs, episode_rows(args.project_root), candidates=seen(args.project_root)
+    )
     print(json.dumps(dict(approvals=len(enqueued))))
     if args.intake_only:
         return 0

@@ -42,29 +42,42 @@ class BuildQueue:
         finally:
             c.close()
 
-    def enqueue(self, source_url, approval, *, policy, paper_title="", fingerprint=""):
+    def enqueue(
+        self,
+        source_url,
+        approval,
+        *,
+        policy,
+        paper_title="",
+        fingerprint="",
+        kv_sharing=None
+    ):
         if approval.get("visibility") != "public":
             return None
         if not approval.get("approved") or not approval.get("id"):
             raise ValueError("A public podcast approval is required")
         key, _, version = source_identity(source_url)
         job_id = "mcp-" + digest(encoded([key, version, policy, fingerprint]))[:24]
+        waiting = kv_sharing and kv_sharing["status"] == "pending"
+        state = "waiting_knlp" if waiting else "queued"
         data = dict(
             id=job_id,
             paper_key=key,
             source_url=source_url,
             paper_title=paper_title,
             policy=policy,
-            state="queued",
+            state=state,
             fingerprint=fingerprint,
             attempts=0,
             created_at=time.time(),
         )
+        if kv_sharing and kv_sharing["status"] != "unrelated":
+            data["kv_sharing"] = kv_sharing
         with self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
             inserted = c.execute(
                 "INSERT OR IGNORE INTO jobs VALUES (?,?,?,NULL,0,?)",
-                (job_id, encoded(data), "queued", time.time()),
+                (job_id, encoded(data), state, time.time()),
             ).rowcount
             c.execute(
                 "INSERT OR REPLACE INTO approvals VALUES (?,?,?)",
@@ -73,21 +86,28 @@ class BuildQueue:
             previous = c.execute(
                 "SELECT state,data FROM jobs WHERE id=?", (job_id,)
             ).fetchone()
-            if previous["state"] == "cancelled":
-                revived = dict(json.loads(previous["data"]), state="queued")
+            old = json.loads(previous["data"])
+            # Keep the existing approval identity and history while waiting
+            # for a pinned, independently evaluated implementation.
+            changed = previous["state"] == "cancelled" or (
+                previous["state"] in {"queued", "waiting_knlp"}
+                and kv_sharing is not None
+                and old.get("kv_sharing") != data.get("kv_sharing")
+            )
+            if changed:
+                if kv_sharing is None and old.get("kv_sharing"):
+                    data["kv_sharing"] = old["kv_sharing"]
+                    if old["kv_sharing"]["status"] == "pending":
+                        state = data["state"] = "waiting_knlp"
+                data.update(created_at=old["created_at"], attempts=old["attempts"])
                 c.execute(
-                    "UPDATE jobs SET state='queued',data=?,updated=? WHERE id=?",
-                    (encoded(revived), time.time(), job_id),
+                    "UPDATE jobs SET state=?,data=?,updated=? WHERE id=?",
+                    (state, encoded(data), time.time(), job_id),
                 )
-            if inserted:
+            if inserted or changed:
                 c.execute(
                     "INSERT INTO events(job_id,at,state,details) VALUES (?,?,?,?)",
-                    (
-                        job_id,
-                        time.time(),
-                        "queued",
-                        encoded({"approval": approval["id"]}),
-                    ),
+                    (job_id, time.time(), state, encoded({"approval": approval["id"]})),
                 )
         return job_id
 
@@ -131,7 +151,8 @@ class BuildQueue:
                         (encoded(data), expired["id"]),
                     )
             row = c.execute(
-                "SELECT * FROM jobs WHERE state='queued' OR (state='building' AND lease<?) ORDER BY updated,id LIMIT 1",
+                "SELECT * FROM jobs WHERE state='queued' OR (state='building' AND lease<?) "
+                "ORDER BY json_extract(data,'$.kv_sharing.status')='ready' DESC, updated,id LIMIT 1",
                 (time.time(),),
             ).fetchone()
             if row is None:
