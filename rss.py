@@ -927,9 +927,8 @@ def _archive_image_preview(ep, output_dir):
         return None
 
 
-def _render_card(ep, root_prefix="", episode_url="", *, preview=None, eager=False):
-    """Render a single episode card HTML. root_prefix adjusts relative paths."""
-    img_html = ""
+def _render_card_image(ep, *, preview=None, eager=False):
+    """Render responsive artwork with deferred loading and a no-script fallback."""
     # Prefer thumbnail for card display; fall back to full image
     card_img = preview["src"] if preview else (
         ep.get("thumb_url") or ep.get("image_url", ""))
@@ -966,13 +965,54 @@ def _render_card(ep, root_prefix="", episode_url="", *, preview=None, eager=Fals
                     f'src="{html.escape(card_img)}"',
                     f'src="{placeholder}" data-src="{html.escape(card_img)}"')
                 img_html = deferred + f'<noscript>{picture}</noscript>'
-        if preview and episode_url:
-            img_html = (
-                f'<a class="card-artwork" href="{html.escape(episode_url)}" '
-                f'aria-label="Open episode: {html.escape(ep["title"])}">'
-                f'{img_html}</a>')
     else:
         img_html = '<div class="card-img card-img-placeholder"></div>'
+    return img_html
+
+
+def _deferred_image_loader(selector):
+    """Activate responsive image sources shortly before they enter the viewport."""
+    return """
+(function() {
+  var pendingImages = document.querySelectorAll(%s);
+  function loadPreview(image) {
+    var picture = image.closest('picture');
+    if (picture) picture.querySelectorAll('source[data-srcset]').forEach(function(source) {
+      source.srcset = source.dataset.srcset;
+      source.removeAttribute('data-srcset');
+    });
+    if (image.dataset.srcset) {
+      image.srcset = image.dataset.srcset;
+      image.removeAttribute('data-srcset');
+    }
+    image.src = image.dataset.src;
+    image.removeAttribute('data-src');
+  }
+  if ('IntersectionObserver' in window) {
+    var imageObserver = new IntersectionObserver(function(entries) {
+      entries.forEach(function(entry) {
+        if (entry.isIntersecting) {
+          loadPreview(entry.target);
+          imageObserver.unobserve(entry.target);
+        }
+      });
+    }, { rootMargin: '96px 0px' });
+    pendingImages.forEach(function(image) { imageObserver.observe(image); });
+  } else {
+    pendingImages.forEach(loadPreview);
+  }
+})();
+""" % json.dumps(selector)
+
+
+def _render_card(ep, root_prefix="", episode_url="", *, preview=None, eager=False):
+    """Render a single episode card HTML. root_prefix adjusts relative paths."""
+    img_html = _render_card_image(ep, preview=preview, eager=eager)
+    if preview and episode_url:
+        img_html = (
+            f'<a class="card-artwork" href="{html.escape(episode_url)}" '
+            f'aria-label="Open episode: {html.escape(ep["title"])}">'
+            f'{img_html}</a>')
 
     links = []
     if ep["audio_url"]:
@@ -1133,7 +1173,7 @@ def _upload_thumbnail(thumb_path):
 
 
 def generate_index(config, feed_path=None):
-    """Generate slim index.html (Netflix-style grid) and per-month archives."""
+    """Generate the homepage and per-month archives from the public feed."""
     import calendar
     from collections import defaultdict
 
@@ -1235,10 +1275,8 @@ def generate_index(config, feed_path=None):
     # Episodes are already sorted from feed extraction
     latest = episodes[:8]
 
-    # Generate slim card HTML for each episode
-    thumb_base = "https://podcast.do-not-panic.com/thumbs"
     cards_html_parts = []
-    for ep in latest:
+    for index, ep in enumerate(latest):
         slug = ep.get("slug", "")
         title = ep.get("title", "")
         date = ep.get("date", "")
@@ -1247,40 +1285,12 @@ def generate_index(config, feed_path=None):
         desc_plain = re.sub(r"<[^>]+>", "", desc)
         desc_plain = html.unescape(desc_plain)[:200]
 
-        # Build thumbnail URL from image URL
-        # Extract stem from audio URL or image URL
-        img_url = ep.get("image_url", "")
-        thumb_url = ""
-        if img_url:
-            # Image filename is like: 2026-03-16-title-hash.png
-            img_name = os.path.basename(img_url)
-            stem = os.path.splitext(img_name)[0]
-            thumb_url = f"{thumb_base}/{stem}.webp"
-
-            # Best effort: generate local thumbnail so publish-site can upload it.
-            thumb_path = feed_path.parent / "thumbs" / f"{stem}.webp"
-            if not thumb_path.exists():
-                try:
-                    _generate_thumbnail(img_url, stem, feed_path.parent)
-                except Exception as e:
-                    print(f"[Thumb] Generation failed for {stem}: {e}",
-                          file=sys.stderr)
+        preview = _archive_image_preview(ep, feed_path.parent)
+        card_img_html = _render_card_image(ep, preview=preview, eager=index == 0)
 
         # Search keywords
         search_terms = title.lower()
 
-        # If image generation failed (e.g. OpenAI billing cap),
-        # thumb_url is empty. Render the CSS placeholder div instead
-        # of an <img src=""> tag, which Chrome/Safari render as a
-        # broken-image icon. Matches the fallback in _render_card.
-        if thumb_url:
-            card_img_html = (
-                f'<img class="card-img" '
-                f'src="{html.escape(thumb_url)}" '
-                f'alt="" loading="lazy">'
-            )
-        else:
-            card_img_html = '<div class="card-img card-img-placeholder"></div>'
         card = f'''
   <a class="card" href="episodes/{slug}/" data-t="{html.escape(search_terms)}" data-desc="{html.escape(desc_plain)}">
     {card_img_html}
@@ -1343,6 +1353,16 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, s
 .section-title {{ max-width: 800px; margin: 1.2rem auto 0.6rem; padding: 0 1.5rem; font-size: 1rem; font-weight: 700; color: #e0e0e0; }}
 .section-subtitle {{ max-width: 800px; margin: -0.2rem auto 0.7rem; padding: 0 1.5rem; color: #777; font-size: 0.76rem; }}
 .grid {{ max-width: 800px; margin: 0 auto; padding: 0 1rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 1rem; }}
+#latest-title {{ max-width: 1280px; padding: 0 24px; }}
+#episodes {{ max-width: 1280px; padding: 0 24px; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }}
+#episodes .card {{ min-width: 0; }}
+#episodes .card:hover {{ transform: none; }}
+#episodes picture {{ display: block; }}
+#episodes .card-img {{ height: auto; object-fit: contain; }}
+#episodes .card-meta {{ padding: 14px 16px 16px; }}
+#episodes .card-title {{ font-size: 1rem; line-height: 1.4; }}
+#episodes .card-date {{ font-size: 0.8rem; margin-top: 6px; }}
+#episodes .card:focus-visible {{ outline: 3px solid #5eeacd; outline-offset: 3px; }}
 .card {{ background: #1a1a2a; border-radius: 8px; overflow: hidden; cursor: pointer; transition: transform 0.2s, box-shadow 0.2s; text-decoration: none; color: inherit; display: block; }}
 .card:hover {{ transform: scale(1.05); box-shadow: 0 8px 30px rgba(229,9,20,0.2); z-index: 10; }}
 .card-img {{ width: 100%; aspect-ratio: 1; object-fit: cover; display: block; background: #222; }}
@@ -1371,7 +1391,14 @@ footer a {{ color: #666; text-decoration: none; }}
 footer a:hover {{ color: #ccc; }}
 .card.hidden {{ display: none; }}
 @media (max-width: 480px) {{ .grid {{ grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 0.6rem; }} }}
+@media (max-width: 1099px) {{ #episodes {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }} }}
+@media (max-width: 599px) {{
+  #latest-title {{ padding: 0 16px; }}
+  #episodes {{ padding: 0 16px; grid-template-columns: minmax(0, 1fr); }}
+}}
+@media (prefers-reduced-motion: reduce) {{ #episodes .card {{ transition: none; }} }}
 </style>
+<noscript><style>#episodes .deferred-picture {{ display: none; }}</style></noscript>
 </head>
 <body>
 <div class="hero">
@@ -1421,6 +1448,7 @@ footer a:hover {{ color: #ccc; }}
 </div>
 <footer>{html.escape(show_title)} &middot; <a href="https://github.com/{html.escape(github_repo) if github_repo else 'mcgrof/ai-post-transformers'}">source</a> &middot; <a href="/feed.xml">rss</a></footer>
 <script>
+{_deferred_image_loader('#episodes img[data-src]')}
 const searchIndex = {search_json};
 const searchInput = document.getElementById('search');
 const latestTitle = document.getElementById('latest-title');
@@ -2519,36 +2547,10 @@ h1 {{
 <div class="card-overlay" id="card-overlay"></div>
 
 <script>
+{_deferred_image_loader('.archive-preview img[data-src]')}
 (function() {{
   var cards = document.querySelectorAll('.card');
   if (!cards.length) return;
-  var pendingImages = document.querySelectorAll('.archive-preview img[data-src]');
-  function loadPreview(image) {{
-    var picture = image.closest('picture');
-    if (picture) picture.querySelectorAll('source[data-srcset]').forEach(function(source) {{
-      source.srcset = source.dataset.srcset;
-      source.removeAttribute('data-srcset');
-    }});
-    if (image.dataset.srcset) {{
-      image.srcset = image.dataset.srcset;
-      image.removeAttribute('data-srcset');
-    }}
-    image.src = image.dataset.src;
-    image.removeAttribute('data-src');
-  }}
-  if ('IntersectionObserver' in window) {{
-    var imageObserver = new IntersectionObserver(function(entries) {{
-      entries.forEach(function(entry) {{
-        if (entry.isIntersecting) {{
-          loadPreview(entry.target);
-          imageObserver.unobserve(entry.target);
-        }}
-      }});
-    }}, {{ rootMargin: '96px 0px' }});
-    pendingImages.forEach(function(image) {{ imageObserver.observe(image); }});
-  }} else {{
-    pendingImages.forEach(loadPreview);
-  }}
   var lastTop = cards[cards.length - 1].getBoundingClientRect().top;
   for (var i = cards.length - 1; i >= 0; i--) {{
     if (Math.abs(cards[i].getBoundingClientRect().top - lastTop) < 5)

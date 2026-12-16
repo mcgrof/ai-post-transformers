@@ -169,6 +169,48 @@ def test_missing_art_uses_placeholder(tmp_path, episode):
     assert not page.select_one('img[src=""]')
 
 
+def test_homepage_reuses_responsive_art_with_deferred_and_no_script_paths(
+        tmp_path, monkeypatch, episode):
+    from datetime import datetime, timezone
+
+    output = tmp_path / "podcasts"
+    output.mkdir()
+    feed = output / "feed.xml"
+    feed.write_text("<rss><channel/></rss>")
+    episodes = [dict(episode, title=f"Episode {i}",
+                     date_dt=datetime(2026, 11, 19, tzinfo=timezone.utc))
+                for i in range(9)]
+    episodes[2].update(image_url="", thumb_url="")
+    monkeypatch.setattr(rss, "_extract_episodes_from_feed", lambda _: episodes)
+    monkeypatch.setattr(rss, "_load_legacy_slugs", lambda: [])
+    monkeypatch.setattr(rss, "_generate_thumbnail", lambda *args: None)
+    for name in ("_generate_episode_pages", "_generate_month_pages", "generate_about",
+                 "generate_sponsor_page", "_generate_conference_pages"):
+        monkeypatch.setattr(rss, name, lambda *args, **kwargs: None)
+
+    rss.generate_index({}, feed)
+
+    page = BeautifulSoup((output / "index.html").read_text(), "html.parser")
+    cards = page.select("#episodes > a.card")
+    assert len(cards) == 8
+    first = cards[0].select_one("img")
+    assert first["loading"] == "eager" and first["fetchpriority"] == "high"
+    assert first["decoding"] == "async"
+    assert first["width"] == first["height"] == "1024"
+    assert "400w" in first["srcset"] and "1024w" in first["srcset"]
+    assert first["sizes"] == rss.ARCHIVE_IMAGE_SIZES
+    second = cards[1].select_one("picture img")
+    assert second["src"].startswith("data:image/")
+    assert "400w" in second["data-srcset"]
+    assert second["loading"] == "lazy" and not second.has_attr("fetchpriority")
+    assert cards[1].select_one("noscript picture img")["srcset"] == second["data-srcset"]
+    assert cards[2].select_one(".card-img-placeholder")
+    assert not cards[2].select_one("img")
+    assert all(not url.endswith(".png") for url in [first["src"], second["data-src"]])
+    assert all(card["href"].startswith("episodes/") for card in cards)
+    assert not page.select('img[src=""]')
+
+
 def test_all_months_setting_includes_future_archives(tmp_path, episode):
     months = [((2025, 8), [episode]), ((2026, 12), [episode]),
               ((2027, 1), [episode])]

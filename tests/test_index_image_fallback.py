@@ -182,62 +182,21 @@ def test_generate_episode_image_returns_none_when_both_paths_fail(tmp_path):
 
 # ---------------------------------------------------------------- rss.py
 
-def test_index_card_template_uses_placeholder_when_thumb_url_empty():
-    """Mirror the card-template behavior end-to-end at the string
-    level. The renderer block under test is in generate_index()
-    around the cards_html_parts loop; we exercise the exact branch
-    that previously emitted <img class="card-img" src="">.
-    """
-    import html as html_mod
-
-    def _render_card(thumb_url, slug, title, date, search_terms, desc_plain):
-        if thumb_url:
-            card_img_html = (
-                f'<img class="card-img" '
-                f'src="{html_mod.escape(thumb_url)}" '
-                f'alt="" loading="lazy">'
-            )
-        else:
-            card_img_html = '<div class="card-img card-img-placeholder"></div>'
-        return f'''
-  <a class="card" href="episodes/{slug}/" data-t="{html_mod.escape(search_terms)}" data-desc="{html_mod.escape(desc_plain)}">
-    {card_img_html}
-    <div class="card-meta"><div class="card-title">{html_mod.escape(title)}</div><div class="card-date">{html_mod.escape(date)}</div></div>
-  </a>'''
-
-    # Missing thumbnail → placeholder div, no <img>
-    card = _render_card("", "no-img", "No Image Episode",
-                        "May 27, 2026", "search", "desc")
-    assert 'card-img-placeholder' in card
-    assert '<img class="card-img"' not in card
-    assert 'src=""' not in card
-
-    # With thumbnail → <img> with the URL, no placeholder div
-    card2 = _render_card(
-        "https://podcast.do-not-panic.com/thumbs/some-stem.webp",
-        "yes-img", "Image Episode",
-        "May 27, 2026", "search", "desc",
-    )
-    assert 'card-img-placeholder' not in card2
-    assert ('<img class="card-img" '
-            'src="https://podcast.do-not-panic.com/thumbs/some-stem.webp"'
-            in card2)
-
-
-def test_generate_index_inline_template_keeps_placeholder_branch():
-    """Read the actual rss.generate_index source and assert that
-    the inline cards_html_parts template branches on `if thumb_url:`
-    so the placeholder fallback can't silently get removed in a
-    future refactor.
-    """
-    import inspect
+def test_card_image_uses_placeholder_without_artwork():
+    from bs4 import BeautifulSoup
     import rss
 
-    src = inspect.getsource(rss.generate_index)
-    assert 'card-img-placeholder' in src, (
-        "rss.generate_index must keep the .card-img-placeholder "
-        "fallback for episodes with no thumbnail"
-    )
-    # The conditional we rely on: render <img> if thumb_url else
-    # placeholder.
-    assert 'if thumb_url' in src or 'if not thumb_url' in src
+    card = BeautifulSoup(rss._render_card_image({"image_url": "", "thumb_url": ""}),
+                         "html.parser")
+    assert card.select_one(".card-img-placeholder")
+    assert not card.find("img")
+
+
+def test_card_image_keeps_thumbnail_when_responsive_art_is_unavailable():
+    from bs4 import BeautifulSoup
+    import rss
+
+    thumb = "https://podcast.test/thumbs/some-stem.webp"
+    card = BeautifulSoup(rss._render_card_image({"thumb_url": thumb}), "html.parser")
+    assert card.select_one("img.card-img")["src"] == thumb
+    assert not card.select_one(".card-img-placeholder")
